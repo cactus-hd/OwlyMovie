@@ -27,11 +27,11 @@ When a playable source is available, watch it right inside the app. Need to go o
 ## Screenshots
 
 <p align="center">
-  <img src="1.jpg" alt="Owly Movie catalogue with movie and series cards" width="30%" />
+  <img src="screenshot1.jpg" alt="Owly Movie catalogue with movie and series cards" width="30%" />
   &nbsp;
-  <img src="2.jpg" alt="Owly Movie title details screen for The Shawshank Redemption" width="30%" />
+  <img src="screenshot2.jpg" alt="Owly Movie title details screen for The Shawshank Redemption" width="30%" />
   &nbsp;
-  <img src="3.jpg" alt="Owly Movie title details screen for The Silence of the Lambs" width="30%" />
+  <img src="screenshot3.jpg" alt="Owly Movie title details screen for The Silence of the Lambs" width="30%" />
 </p>
 
 <p align="center">
