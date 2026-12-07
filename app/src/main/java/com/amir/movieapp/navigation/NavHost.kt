@@ -12,7 +12,10 @@ fun navigation() {
 
     val navController = rememberNavController()
 
-    NavHost(navController, startDestination = "Banner Screen") {
+    NavHost(navController, startDestination = "Splash") {
+        composable("Splash") {
+            SplashScreen(navController = navController)
+        }
         composable("Banner Screen") {
             bannerscreen(navController)
         }

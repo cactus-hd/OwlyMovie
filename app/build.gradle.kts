@@ -67,4 +67,9 @@ dependencies {
 
     //navigation
     implementation("androidx.navigation:navigation-compose:2.7.7")
+
+    //lottie
+    implementation("com.airbnb.android:lottie-compose:6.3.0")
+    //pager
+    implementation ("com.google.accompanist:accompanist-pager:0.12.0")
 }

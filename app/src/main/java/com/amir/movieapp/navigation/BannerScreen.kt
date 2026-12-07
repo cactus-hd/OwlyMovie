@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,6 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
+import com.airbnb.lottie.compose.LottieAnimatable
+import com.airbnb.lottie.compose.LottieAnimation
+import com.airbnb.lottie.compose.LottieCompositionSpec
+import com.airbnb.lottie.compose.LottieConstants
+import com.airbnb.lottie.compose.rememberLottieComposition
 import com.amir.movieapp.R
 import java.nio.file.WatchEvent
 
@@ -43,10 +49,16 @@ fun bannerscreen(navController: NavController) {
 
         Spacer(modifier = Modifier.height(50.dp))
 
-        Image(
-            painter = painterResource(R.drawable.mittens),
-            null
+        val composition by rememberLottieComposition(
+            spec = LottieCompositionSpec.RawRes(R.raw.sleeping)
         )
+
+        LottieAnimation(
+            composition = composition,
+            Modifier.size(500.dp),
+            iterations = LottieConstants.IterateForever
+        )
+
 
         Column(modifier = Modifier.fillMaxSize(),verticalArrangement = Arrangement.Bottom,
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -58,7 +70,7 @@ fun bannerscreen(navController: NavController) {
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 17.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFFE5E5E5)
                 ),
