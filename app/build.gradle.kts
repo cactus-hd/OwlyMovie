@@ -39,6 +39,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.compose.ui)
@@ -72,4 +73,12 @@ dependencies {
     implementation("com.airbnb.android:lottie-compose:6.3.0")
     //pager
     implementation ("com.google.accompanist:accompanist-pager:0.12.0")
+
+    // okhttp
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // media3 exoplayer
+    implementation("androidx.media3:media3-exoplayer:1.3.1")
+    implementation("androidx.media3:media3-ui:1.3.1")
+    implementation("androidx.media3:media3-common:1.3.1")
 }

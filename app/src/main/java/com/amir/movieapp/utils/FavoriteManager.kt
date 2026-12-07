@@ -2,7 +2,7 @@ package com.amir.movieapp.utils
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.amir.movieapp.models.Data
+import com.amir.movieapp.models.Movie
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
@@ -15,9 +15,9 @@ object FavoriteManager {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     }
 
-    fun getFavorites(context: Context): List<Data> {
+    fun getFavorites(context: Context): List<Movie> {
         val json = getPrefs(context).getString(KEY_FAVORITES, null) ?: return emptyList()
-        val type = object : TypeToken<List<Data>>() {}.type
+        val type = object : TypeToken<List<Movie>>() {}.type
         return try {
             gson.fromJson(json, type) ?: emptyList()
         } catch (e: Exception) {
@@ -25,13 +25,17 @@ object FavoriteManager {
         }
     }
 
-    fun isFavorite(context: Context, movieId: Int): Boolean {
-        return getFavorites(context).any { it.id == movieId }
+    fun isFavorite(context: Context, movieId: Int, type: String? = null): Boolean {
+        return getFavorites(context).any { favorite ->
+            favorite.id == movieId && (type == null || favorite.type == type)
+        }
     }
 
-    fun toggleFavorite(context: Context, movie: Data): Boolean {
+    fun toggleFavorite(context: Context, movie: Movie): Boolean {
         val currentList = getFavorites(context).toMutableList()
-        val existingIndex = currentList.indexOfFirst { it.id == movie.id }
+        val existingIndex = currentList.indexOfFirst {
+            it.id == movie.id && it.type == movie.type
+        }
         val isNowFavorite = if (existingIndex >= 0) {
             currentList.removeAt(existingIndex)
             false

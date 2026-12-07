@@ -1,32 +1,38 @@
-# MovieApp Compose
+# Owly Movie
 
 ![Android](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Language-Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 
-An Android application built with **Jetpack Compose** to display the **IMDb Top 250 movies**.
+Owly Movie is an Android movie and series discovery app built with **Kotlin** and **Jetpack Compose**. Browse a streaming-style catalog, search titles, save a personal watchlist, explore title details, and play available movie or episode sources.
 
-## Preview
+## Features
 
-<p align="center">
-  <img src="1.jpg" width="30%" alt="MovieApp Screenshot 1" />
-  <img src="2.jpg" width="30%" alt="MovieApp Screenshot 2" />
-  <img src="3.jpg" width="30%" alt="MovieApp Screenshot 3" />
-</p>
+- Browse movies and TV series with paginated catalog loading
+- Discover featured, recently added, and highly rated titles
+- Filter the catalog by genre and sort order
+- Search titles with content-type and genre filters
+- Save and manage a local watchlist
+- View title information, IMDb ratings, descriptions, seasons, and episodes
+- Select an available source quality and play video with AndroidX Media3
+- Light interface with Google Sans typography and animated Compose UI
 
 ## Tech Stack
 
 - Kotlin
-- Jetpack Compose & Material 3
-- Retrofit 2 with Gson converter
-- Coil for image loading
+- Jetpack Compose and Material 3
 - Navigation Compose
 - AndroidX Lifecycle ViewModel Compose
+- Coil for image loading
+- OkHttp for catalog requests
+- Retrofit 2 and Gson (API module)
+- AndroidX Media3 ExoPlayer
+- Lottie Compose
 
 ## Requirements
 
 - Android 13 (API 33) or higher
-- Android Studio
+- Android Studio with a compatible Android Gradle Plugin and SDK
 
 ## Getting Started
 
@@ -35,5 +41,4 @@ An Android application built with **Jetpack Compose** to display the **IMDb Top 
    git clone https://github.com/cactus-hd/MovieApp_Compose.git
    ```
 2. Open the project in Android Studio.
-3. Let Gradle sync, then run the `app` configuration on an emulator or Android device.
-:::
+3. Sync Gradle and run the `app` configuration on an Android device or emulator.

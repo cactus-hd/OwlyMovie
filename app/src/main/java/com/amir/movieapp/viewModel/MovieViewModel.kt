@@ -2,96 +2,259 @@ package com.amir.movieapp.viewModel
 
 import android.content.Context
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.amir.movieapp.models.Data
-import com.amir.movieapp.models.Details
-import com.amir.movieapp.paging.PaginationFactory
+import com.amir.movieapp.models.ContentType
+import com.amir.movieapp.models.FilterType
+import com.amir.movieapp.models.Genre
+import com.amir.movieapp.models.Movie
+import com.amir.movieapp.models.Poster
+import com.amir.movieapp.models.Season
+import com.amir.movieapp.models.Series
+import com.amir.movieapp.repository.GenreRepository
+import com.amir.movieapp.repository.MovieRepository
+import com.amir.movieapp.repository.SearchRepository
+import com.amir.movieapp.repository.SeasonsRepository
+import com.amir.movieapp.repository.SeriesRepository
 import com.amir.movieapp.utils.FavoriteManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MovieViewModel : ViewModel() {
 
-    private val repository = Repository()
-    var state by mutableStateOf(ScreenState())
-    var id by mutableIntStateOf(0)
+    private val movieRepository = MovieRepository()
+    private val seriesRepository = SeriesRepository()
+    private val genreRepository = GenreRepository()
+    private val searchRepository = SearchRepository()
+    private val seasonsRepository = SeasonsRepository()
 
-    private val pagination = PaginationFactory(
-        initialPage = state.page,
-        onLoadUpdated = {
-            state = state.copy(
-                isLoading = it
-            )
-        },
-        onRequest = { nextPage ->
-            repository.getMovieList(nextPage)
-        },
-        getNextKey = {
-            state.page + 1
-        },
-        onError = {
-            state = state.copy(error = it?.localizedMessage)
-        },
-        onSuccess = { items, newPage ->
-            state = state.copy(
-                movies = state.movies + items.data,
-                page = newPage,
-                endReached = state.page == 25
-            )
-        }
-    )
+    var state by mutableStateOf(ScreenState())
+        private set
+
+    private var searchJob: Job? = null
+    private var contentJob: Job? = null
+    private var detailsJob: Job? = null
+    private var contentRequestVersion = 0
 
     init {
+        loadGenres()
+        loadNextItems()
+    }
+
+    private fun loadGenres() {
+        viewModelScope.launch {
+            val genresList = genreRepository.getGenres()
+            state = state.copy(genres = genresList)
+        }
+    }
+
+    fun onContentTypeChanged(type: ContentType) {
+        if (state.contentType == type) return
+        resetCatalog { it.copy(contentType = type) }
+    }
+
+    fun onGenreSelected(genreId: Int) {
+        if (state.selectedGenreId == genreId) return
+        resetCatalog { it.copy(selectedGenreId = genreId) }
+    }
+
+    fun onFilterTypeSelected(filterType: FilterType) {
+        if (state.filterType == filterType) return
+        resetCatalog { it.copy(filterType = filterType) }
+    }
+
+    fun onCatalogFiltersChanged(filterType: FilterType, genreId: Int) {
+        if (state.filterType == filterType && state.selectedGenreId == genreId) return
+        resetCatalog {
+            it.copy(filterType = filterType, selectedGenreId = genreId)
+        }
+    }
+
+    private fun resetCatalog(transform: (ScreenState) -> ScreenState) {
+        contentRequestVersion++
+        contentJob?.cancel()
+        state = transform(state).copy(
+            movies = emptyList(),
+            page = 0,
+            isEndReached = false,
+            isLoading = false,
+            error = null
+        )
+        loadNextItems()
+    }
+
+    fun retryCatalog() {
+        if (state.isLoading) return
+        if (state.isEndReached) {
+            contentRequestVersion++
+            state = state.copy(page = 0, isEndReached = false, error = null)
+        }
         loadNextItems()
     }
 
     fun loadNextItems() {
-        viewModelScope.launch {
-            pagination.loadNextPage()
+        if (state.isLoading || state.isEndReached) return
+
+        val requestVersion = contentRequestVersion
+        val requestedPage = state.page
+        val requestedType = state.contentType
+        val requestedGenre = state.selectedGenreId
+        val requestedFilter = state.filterType
+
+        contentJob = viewModelScope.launch {
+            state = state.copy(isLoading = true, error = null)
+            try {
+                val newItems: List<Movie> = if (requestedType == ContentType.MOVIES) {
+                    movieRepository.getMovies(
+                        page = requestedPage,
+                        genreId = requestedGenre,
+                        filterType = requestedFilter
+                    )
+                } else {
+                    seriesRepository.getSeries(
+                        page = requestedPage,
+                        genreId = requestedGenre,
+                        filterType = requestedFilter
+                    ).map { it.toMovie() }
+                }
+
+                if (requestVersion != contentRequestVersion) return@launch
+
+                if (newItems.isEmpty()) {
+                    state = state.copy(isEndReached = true, isLoading = false)
+                } else {
+                    val knownIds = state.movies.mapTo(mutableSetOf()) { it.id }
+                    val uniqueItems = newItems.filter { it.id !in knownIds }
+                    state = state.copy(
+                        movies = state.movies + uniqueItems,
+                        page = requestedPage + 1,
+                        isLoading = false,
+                        isEndReached = uniqueItems.isEmpty()
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestVersion == contentRequestVersion) {
+                    state = state.copy(
+                        error = error.message ?: "Failed to fetch content",
+                        isLoading = false
+                    )
+                }
+            }
         }
     }
 
-    fun loadFavorites(context: Context) {
-        val favorites = FavoriteManager.getFavorites(context)
-        state = state.copy(favoriteMovies = favorites)
-    }
+    fun onSearchQueryChanged(query: String) {
+        searchJob?.cancel()
+        if (query.trim().isEmpty()) {
+            state = state.copy(
+                searchQuery = query,
+                searchResults = emptyList(),
+                isSearchLoading = false,
+                searchError = null
+            )
+            return
+        }
 
-    fun toggleFavorite(context: Context, movie: Data) {
-        FavoriteManager.toggleFavorite(context, movie)
-        loadFavorites(context)
-    }
-
-    fun isFavorite(movieId: Int): Boolean {
-        return state.favoriteMovies.any { it.id == movieId }
-    }
-
-    fun getDetailsById() {
-        viewModelScope.launch {
+        state = state.copy(
+            searchQuery = query,
+            searchResults = emptyList(),
+            isSearchLoading = true,
+            searchError = null
+        )
+        searchJob = viewModelScope.launch {
+            delay(350)
             try {
-                val response = repository.getDetailsById(id = id)
-                if (response.isSuccessful) {
-                    state = state.copy(
-                        detailsData = response.body()!!
-                    )
-                }
-            } catch (e: Exception) {
+                val result = searchRepository.search(query.trim())
                 state = state.copy(
-                    error = e.message
+                    searchResults = result.posters,
+                    isSearchLoading = false
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(
+                    searchError = error.message ?: "Search failed",
+                    isSearchLoading = false
                 )
             }
         }
     }
+
+    fun loadMovieDetails(id: Int, isSeries: Boolean) {
+        detailsJob?.cancel()
+        if (!isSeries) {
+            state = state.copy(isDetailsLoading = false, detailsError = null, seasons = emptyList())
+            return
+        }
+
+        detailsJob = viewModelScope.launch {
+            state = state.copy(
+                isDetailsLoading = true,
+                detailsError = null,
+                selectedMovie = null,
+                selectedSeries = null,
+                seasons = emptyList()
+            )
+            try {
+                val seasonsList = seasonsRepository.getSeasons(id)
+                state = state.copy(seasons = seasonsList, isDetailsLoading = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                state = state.copy(
+                    detailsError = error.message ?: "Error loading details",
+                    isDetailsLoading = false
+                )
+            }
+        }
+    }
+
+    fun setDetailsMovie(movie: Movie) {
+        state = state.copy(selectedMovie = movie)
+    }
+
+    fun setDetailsSeries(series: Series) {
+        state = state.copy(selectedSeries = series)
+    }
+
+    fun loadFavorites(context: Context) {
+        state = state.copy(favoriteMovies = FavoriteManager.getFavorites(context))
+    }
+
+    fun toggleFavorite(context: Context, movie: Movie) {
+        FavoriteManager.toggleFavorite(context, movie)
+        loadFavorites(context)
+    }
+
+    fun isFavorite(movieId: Int, type: String? = null): Boolean = state.favoriteMovies.any { favorite ->
+        favorite.id == movieId && (type == null || favorite.type == type)
+    }
 }
 
 data class ScreenState(
-    val movies: List<Data> = emptyList(),
-    val favoriteMovies: List<Data> = emptyList(),
-    val page: Int = 1,
-    val detailsData: Details = Details(),
-    val endReached: Boolean = false,
+    val contentType: ContentType = ContentType.MOVIES,
+    val selectedGenreId: Int = 0,
+    val genres: List<Genre> = emptyList(),
+    val filterType: FilterType = FilterType.DEFAULT,
+    val movies: List<Movie> = emptyList(),
+    val favoriteMovies: List<Movie> = emptyList(),
+    val page: Int = 0,
+    val isEndReached: Boolean = false,
+    val isLoading: Boolean = false,
     val error: String? = null,
-    val isLoading: Boolean = false
+    val searchQuery: String = "",
+    val searchResults: List<Poster> = emptyList(),
+    val isSearchLoading: Boolean = false,
+    val searchError: String? = null,
+    val selectedMovie: Movie? = null,
+    val selectedSeries: Series? = null,
+    val seasons: List<Season> = emptyList(),
+    val isDetailsLoading: Boolean = false,
+    val detailsError: String? = null
 )

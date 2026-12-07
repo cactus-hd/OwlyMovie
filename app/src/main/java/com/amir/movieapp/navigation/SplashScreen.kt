@@ -1,16 +1,15 @@
 package com.amir.movieapp.navigation
 
-import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,8 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
@@ -30,48 +27,42 @@ import com.airbnb.lottie.compose.LottieCompositionSpec
 import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.amir.movieapp.R
+import com.amir.movieapp.ui.theme.OwlyAccent
+import com.amir.movieapp.ui.theme.OwlyBackground
+import com.amir.movieapp.ui.theme.OwlyInk
 import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(navController: NavHostController) {
-    val context = LocalContext.current
-    val alpha = remember {
-        Animatable(0f)
-    }
+    val alpha = remember { Animatable(0f) }
 
-    LaunchedEffect(key1 = true) {
-        alpha.animateTo(
-            1f,
-            animationSpec = tween(1500)
-        )
-        delay(2000)
-
-        if (onBoardingIsFinished(context = context)) {
-            navController.popBackStack()
-            navController.navigate("Home screen")
-        } else {
-            navController.popBackStack()
-            navController.navigate("Banner Screen")
+    LaunchedEffect(Unit) {
+        alpha.animateTo(1f, animationSpec = tween(650))
+        delay(950)
+        navController.navigate("Home screen") {
+            popUpTo("Splash") { inclusive = true }
+            launchSingleTop = true
         }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF1C1C1C)),
+        modifier = Modifier.fillMaxSize().background(OwlyBackground),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        LoaderAnimation(
-            modifier = Modifier.size(400.dp), anim = R.raw.glowing
-        )
-        Spacer(modifier = Modifier.height(25.dp))
+        LoaderAnimation(modifier = Modifier.size(220.dp), anim = R.raw.glowing)
+        Spacer(Modifier.height(18.dp))
         Text(
-            text = "Top 250 movies of all time",
+            text = "owly movie",
             modifier = Modifier.alpha(alpha.value),
-            fontSize = 23.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
+            style = MaterialTheme.typography.displayMedium,
+            color = OwlyInk
+        )
+        Text(
+            text = "Your next story starts here",
+            modifier = Modifier.alpha(alpha.value),
+            fontSize = 14.sp,
+            color = OwlyAccent
         )
     }
 }
@@ -79,15 +70,9 @@ fun SplashScreen(navController: NavHostController) {
 @Composable
 fun LoaderAnimation(modifier: Modifier, anim: Int) {
     val composition by rememberLottieComposition(spec = LottieCompositionSpec.RawRes(anim))
-
     LottieAnimation(
         composition = composition,
         iterations = LottieConstants.IterateForever,
         modifier = modifier
     )
-}
-
-private fun onBoardingIsFinished(context: Context): Boolean {
-    val sharedPreferences = context.getSharedPreferences("onBoarding", Context.MODE_PRIVATE)
-    return sharedPreferences.getBoolean("isFinished", false)
 }
