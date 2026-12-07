@@ -42,3 +42,16 @@ Owly Movie is an Android movie and series discovery app built with **Kotlin** an
    ```
 2. Open the project in Android Studio.
 3. Sync Gradle and run the `app` configuration on an Android device or emulator.
+
+## Latest update
+
+- Added HLS (`.m3u8`) and MPEG-DASH (`.mpd`) playback modules to Media3, matching the upstream CCloud player dependencies.
+- Kept the stream URL intact and delegated media-type detection to Media3, following CCloud's `MediaItem.fromUri(...)` playback flow.
+- Enabled cleartext traffic to match the upstream manifest for HTTP media sources.
+- Added a persisted Light / Dark theme switch.
+- Restored the first-run onboarding screen with the bundled `sleeping.json` Lottie animation.
+- Reworked the main bottom navigation as a floating pill.
+
+## Build
+
+Open the project root in Android Studio, sync Gradle, then run the `app` configuration. Playback depends on the availability and compatibility of the external stream URL returned by the CCloud API.

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -97,7 +99,12 @@ import com.amir.movieapp.viewModel.MovieViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun homescreen(navController: NavController, movieViewModel: MovieViewModel) {
+fun homescreen(
+    navController: NavController,
+    movieViewModel: MovieViewModel,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: () -> Unit = {}
+) {
     val context = LocalContext.current
     val state = movieViewModel.state
     var showFilters by remember { mutableStateOf(false) }
@@ -126,7 +133,9 @@ fun homescreen(navController: NavController, movieViewModel: MovieViewModel) {
         topBar = {
             HomeHeader(
                 onSearch = { navController.navigate("Search screen") },
-                onWatchlist = { navController.navigate("Favorites screen") }
+                onWatchlist = { navController.navigate("Favorites screen") },
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = onToggleTheme
             )
         }
     ) { innerPadding ->
@@ -391,7 +400,12 @@ fun homescreen(navController: NavController, movieViewModel: MovieViewModel) {
 }
 
 @Composable
-private fun HomeHeader(onSearch: () -> Unit, onWatchlist: () -> Unit) {
+private fun HomeHeader(
+    onSearch: () -> Unit,
+    onWatchlist: () -> Unit,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: () -> Unit = {}
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -408,6 +422,11 @@ private fun HomeHeader(onSearch: () -> Unit, onWatchlist: () -> Unit) {
             Text("Find your next favourite", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
         }
         HeaderAction(icon = Icons.Filled.Search, description = "Search", onClick = onSearch)
+        HeaderAction(
+            icon = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+            description = if (isDarkTheme) "Switch to light theme" else "Switch to dark theme",
+            onClick = onToggleTheme
+        )
         HeaderAction(icon = Icons.Filled.FavoriteBorder, description = "Watchlist", onClick = onWatchlist)
     }
 }
@@ -723,10 +742,16 @@ fun ItemUi(movie: Movie, navController: NavController, movieViewModel: MovieView
 }
 
 @Composable
-fun HomeTopBar(navController: NavController) {
+fun HomeTopBar(
+    navController: NavController,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: () -> Unit = {}
+) {
     HomeHeader(
         onSearch = { navController.navigate("Search screen") },
-        onWatchlist = { navController.navigate("Favorites screen") }
+        onWatchlist = { navController.navigate("Favorites screen") },
+        isDarkTheme = isDarkTheme,
+        onToggleTheme = onToggleTheme
     )
 }
 

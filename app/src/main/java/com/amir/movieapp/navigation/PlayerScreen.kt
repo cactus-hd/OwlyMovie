@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -45,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +68,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
+import android.view.WindowManager
 import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
@@ -72,21 +76,12 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     navController: NavController,
     encodedTitle: String,
-    encodedUrl: String
+    encodedUrl: String,
+    isDarkTheme: Boolean
 ) {
     val context = LocalContext.current
     val title = encodedTitle.ifBlank { "Owly Movie" }
-    val videoUrl = encodedUrl
-
-
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            val mediaItem = MediaItem.fromUri(Uri.parse(videoUrl))
-            setMediaItem(mediaItem)
-            prepare()
-            playWhenReady = true
-        }
-    }
+    val videoUrl = encodedUrl.trim()
 
     var isPlaying by remember { mutableStateOf(true) }
     var isLoading by remember { mutableStateOf(true) }
@@ -95,14 +90,24 @@ fun PlayerScreen(
     var showControls by remember { mutableStateOf(true) }
     var isFullScreen by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableIntStateOf(0) }
+
+    // Match CCloud's upstream player setup: let Media3 choose the correct
+    // source implementation based on the stream URI and response headers.
+    // HLS and DASH are provided by media3-exoplayer-hls / media3-exoplayer-dash.
+    val exoPlayer = remember(context, videoUrl) {
+        ExoPlayer.Builder(context).build()
+    }
 
     BackHandler(enabled = isFullScreen) {
         (context as? ComponentActivity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         isFullScreen = false
     }
 
-    DisposableEffect(context) {
-        val window = (context as? ComponentActivity)?.window
+    DisposableEffect(context, exoPlayer) {
+        val activity = context as? ComponentActivity
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window?.let {
             WindowCompat.getInsetsController(it, it.decorView).apply {
                 isAppearanceLightStatusBars = false
@@ -110,40 +115,76 @@ fun PlayerScreen(
             }
         }
         onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window?.let {
                 WindowCompat.getInsetsController(it, it.decorView).apply {
                     isAppearanceLightStatusBars = true
                     isAppearanceLightNavigationBars = true
                 }
             }
+            exoPlayer.release()
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                playbackError = "This source could not be played. Try another quality."
+                playbackError = buildString {
+                    append("Playback failed: ")
+                    append(error.errorCodeName)
+                    error.message?.takeIf { it.isNotBlank() }?.let {
+                        append("\n")
+                        append(it.take(180))
+                    }
+                }
                 isLoading = false
+                isPlaying = false
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                isLoading = playbackState == Player.STATE_BUFFERING
+                isLoading = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
                 if (playbackState == Player.STATE_READY) {
                     duration = exoPlayer.duration.coerceAtLeast(0L)
+                    playbackError = null
                 }
+                if (playbackState == Player.STATE_ENDED) isPlaying = false
             }
         }
         exoPlayer.addListener(listener)
+        onDispose { exoPlayer.removeListener(listener) }
+    }
 
-        onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-            (context as? ComponentActivity)?.requestedOrientation =
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    LaunchedEffect(exoPlayer, videoUrl, retryNonce) {
+        playbackError = null
+        if (videoUrl.isBlank()) {
+            isLoading = false
+            playbackError = "No playable stream URL was provided by the catalogue."
+            return@LaunchedEffect
+        }
+        val mediaUri = Uri.parse(videoUrl)
+        val scheme = mediaUri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            isLoading = false
+            playbackError = "Unsupported stream URL. Expected an HTTP or HTTPS media link."
+            return@LaunchedEffect
+        }
+        try {
+            isLoading = true
+            isPlaying = true
+            // CCloud's own player passes the URL directly to MediaItem.fromUri.
+            // Avoid forcing a MIME type: API source.type is not guaranteed to be
+            // a transport MIME type, and forcing it can break valid streams.
+            exoPlayer.setMediaItem(MediaItem.fromUri(mediaUri), true)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        } catch (error: Exception) {
+            isLoading = false
+            playbackError = "Unable to initialize this stream: ${error.message ?: "Unknown error"}"
         }
     }
 
@@ -151,13 +192,13 @@ fun PlayerScreen(
         while (true) {
             currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
             duration = exoPlayer.duration.coerceAtLeast(0L)
-            delay(500)
+            delay(400)
         }
     }
 
-    LaunchedEffect(showControls) {
-        if (showControls) {
-            delay(4000)
+    LaunchedEffect(showControls, isPlaying) {
+        if (showControls && isPlaying) {
+            delay(4_000)
             showControls = false
         }
     }
@@ -184,7 +225,11 @@ fun PlayerScreen(
                     )
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            update = { playerView ->
+                playerView.player = exoPlayer
+                playerView.useController = false
+            }
         )
 
         if (isLoading) {
@@ -199,9 +244,22 @@ fun PlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(message, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                IconButton(onClick = { navController.popBackStack() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                Text(
+                    message,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { retryNonce++ },
+                        colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent)
+                    ) {
+                        Text("Retry", color = Color.White)
+                    }
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
                 }
             }
         }
@@ -387,6 +445,7 @@ fun PlayerScreen(
         }
     }
 }
+
 
 private fun formatTime(millis: Long): String {
     val totalSeconds = (millis / 1000).coerceAtLeast(0)

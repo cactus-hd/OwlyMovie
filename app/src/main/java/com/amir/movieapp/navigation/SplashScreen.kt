@@ -1,5 +1,6 @@
 package com.amir.movieapp.navigation
 
+import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
@@ -32,14 +34,20 @@ import com.amir.movieapp.ui.theme.OwlyBackground
 import com.amir.movieapp.ui.theme.OwlyInk
 import kotlinx.coroutines.delay
 
+internal const val OWLY_PREFERENCES = "owly_preferences"
+internal const val HAS_SEEN_BANNER = "has_seen_banner"
+
 @Composable
 fun SplashScreen(navController: NavHostController) {
+    val context = LocalContext.current
     val alpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         alpha.animateTo(1f, animationSpec = tween(650))
-        delay(950)
-        navController.navigate("Home screen") {
+        delay(850)
+        val hasSeenBanner = context.getSharedPreferences(OWLY_PREFERENCES, Context.MODE_PRIVATE)
+            .getBoolean(HAS_SEEN_BANNER, false)
+        navController.navigate(if (hasSeenBanner) "Home screen" else "Banner Screen") {
             popUpTo("Splash") { inclusive = true }
             launchSingleTop = true
         }

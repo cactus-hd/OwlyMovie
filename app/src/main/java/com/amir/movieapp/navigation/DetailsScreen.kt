@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,8 +60,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import android.net.Uri
-import androidx.compose.material3.Surface
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -140,7 +139,7 @@ fun DetailsScreen(
                         onFavorite = { movieViewModel.toggleFavorite(context, currentMovie) },
                         onPlay = {
                             when (heroPlaySources.size) {
-                                1 -> navigateToPlayer(navController, heroPlayTitle, heroPlaySources.first().url)
+                                1 -> navigateToPlayer(navController, heroPlayTitle, heroPlaySources.first())
                                 in 2..Int.MAX_VALUE -> {
                                     pendingTitle = heroPlayTitle
                                     pendingSources = heroPlaySources
@@ -242,7 +241,7 @@ fun DetailsScreen(
                                     val availableSources = sources.filter { it.url.isNotBlank() }
                                     when (availableSources.size) {
                                         0 -> Unit
-                                        1 -> navigateToPlayer(navController, episodeTitle, availableSources.first().url)
+                                        1 -> navigateToPlayer(navController, episodeTitle, availableSources.first())
                                         else -> {
                                             pendingTitle = episodeTitle
                                             pendingSources = availableSources
@@ -278,7 +277,7 @@ fun DetailsScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 showQualityDialog = false
-                                navigateToPlayer(navController, "$pendingTitle (${source.quality})", source.url)
+                                navigateToPlayer(navController, "$pendingTitle (${source.quality})", source)
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = OwlySurfaceSoft
@@ -521,7 +520,15 @@ fun EpisodeCard(episode: Episode, episodeNumber: Int, onPlayClick: () -> Unit) {
     }
 }
 
-private fun navigateToPlayer(navController: NavController, title: String, url: String) {
-    if (url.isBlank()) return
-    navController.navigate("Player screen?title=${Uri.encode(title)}&url=${Uri.encode(url)}")
+private fun navigateToPlayer(navController: NavController, title: String, source: Source) {
+    val streamUrl = source.url.trim()
+    if (streamUrl.isBlank()) return
+
+    // Keep the original URL intact. Stream URLs frequently contain signed query
+    // parameters (&, =, %, #) and should not be transported inside a route string.
+    navController.currentBackStackEntry?.savedStateHandle?.apply {
+        set("owly_player_title", title)
+        set("owly_player_url", streamUrl)
+    }
+    navController.navigate("Player screen")
 }
