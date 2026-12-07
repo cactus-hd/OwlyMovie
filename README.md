@@ -137,5 +137,5 @@ The interface uses Google's **Material Icons Extended** library with the rounded
 ---
 
 <div align="center">
-  <img src="reading.gif" alt="Owly Movie Reading Animation" width="280" />
+  <img src="Reading.gif" alt="Owly Movie Reading Animation" width="280" />
 </div>
