@@ -42,9 +42,9 @@ fun SplashScreen(navController: NavHostController) {
     LaunchedEffect(key1 = true) {
         alpha.animateTo(
             1f,
-            animationSpec = tween(2500)
+            animationSpec = tween(1500)
         )
-        delay(3000)
+        delay(2000)
 
         if (onBoardingIsFinished(context = context)) {
             navController.popBackStack()
@@ -63,13 +63,13 @@ fun SplashScreen(navController: NavHostController) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         LoaderAnimation(
-            modifier = Modifier.size(400.dp), anim = R.raw.sleeping
+            modifier = Modifier.size(400.dp), anim = R.raw.glowing
         )
         Spacer(modifier = Modifier.height(25.dp))
         Text(
             text = "Top 250 movies of all time",
             modifier = Modifier.alpha(alpha.value),
-            fontSize = 32.sp,
+            fontSize = 23.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White
         )
