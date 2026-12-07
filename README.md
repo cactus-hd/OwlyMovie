@@ -1,67 +1,74 @@
-# Owly Movie
+<p align="center">
+  <img src="app/src/main/res/drawable-nodpi/owly_logo.webp" alt="Owly Movie logo" width="148" />
+</p>
 
-![Android](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Language-Kotlin-7F52FF?logo=kotlin&logoColor=white)
-![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
+<h1 align="center">Owly Movie</h1>
 
-Owly Movie is an Android movie and series discovery app built with **Kotlin** and **Jetpack Compose**. Browse a streaming-style catalog, search titles, save a personal watchlist, explore title details, and play available movie or episode sources.
+<p align="center">
+  <strong>Discover something worth watching.</strong><br />
+  A movie and TV series discovery app for Android.
+</p>
 
-## Features
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android%2013%2B-3DDC84?logo=android&logoColor=white" alt="Android 13+" />
+  <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Player-AndroidX%20Media3-1E293B?logo=android&logoColor=white" alt="AndroidX Media3" />
+</p>
 
-- Browse movies and TV series with paginated catalog loading
-- Discover featured, recently added, and highly rated titles
-- Filter the catalog by genre and sort order
-- Search titles with content-type and genre filters
-- Save and manage a local watchlist
-- View title information, IMDb ratings, descriptions, seasons, and episodes
-- Select an available source quality and play video with AndroidX Media3
-- Light and dark themes with Google Sans typography and animated Compose UI
-- Immersive edge-to-edge playback with a bundled Lottie loading animation
-- Owly custom launcher branding from the supplied cinema-owl artwork
+---
 
-## Tech Stack
+## 📱 Preview
 
-- Kotlin
-- Jetpack Compose and Material 3
-- Navigation Compose
-- AndroidX Lifecycle ViewModel Compose
-- Coil for image loading
-- OkHttp for catalog requests
-- Retrofit 2 and Gson (API module)
-- AndroidX Media3 ExoPlayer
-- Lottie Compose
+<p align="center">
+  <img src="1.jpg" alt="Owly Movie catalog screen" width="28%" />&nbsp;&nbsp;
+  <img src="2.jpg" alt="Movie details screen — The Shawshank Redemption" width="28%" />&nbsp;&nbsp;
+  <img src="3.jpg" alt="Movie details screen — The Silence of the Lambs" width="28%" />
+</p>
 
-## Requirements
+## ✨ What you can do
 
-- Android 13 (API 33) or higher
-- Android Studio with a compatible Android Gradle Plugin and SDK
+- Explore a catalog of movies and TV series.
+- Search titles and refine results by content type and genre.
+- Browse featured, recently added, and highly rated titles.
+- Check descriptions, IMDb ratings, cast details, seasons, and episodes.
+- Save titles to your personal **My List**.
+- Play available movie and episode sources with HLS and MPEG-DASH support.
+- Switch between light and dark themes, with an immersive video player and animated loading states.
 
-## Getting Started
+## 🛠️ Built with
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/cactus-hd/MovieApp_Compose.git
-   ```
-2. Open the project in Android Studio.
-3. Sync Gradle and run the `app` configuration on an Android device or emulator.
+| Area | Technology |
+| --- | --- |
+| Language & UI | Kotlin · Jetpack Compose · Material 3 |
+| App structure | ViewModel · Navigation Compose |
+| Networking & data | Retrofit · OkHttp · Gson |
+| Image loading | Coil |
+| Video playback | AndroidX Media3 ExoPlayer · HLS · DASH |
+| Animation | Lottie Compose |
 
-## Latest update
+## 🚀 Run locally
 
-- Added HLS (`.m3u8`) and MPEG-DASH (`.mpd`) playback modules to Media3, matching the upstream CCloud player dependencies.
-- Kept the stream URL intact and delegated media-type detection to Media3, following CCloud's `MediaItem.fromUri(...)` playback flow.
-- Enabled cleartext traffic to match the upstream manifest for HTTP media sources.
-- Added a persisted Light / Dark theme switch.
-- Kept the first-run onboarding screen and its `sleeping.json` animation.
-- Reworked the main bottom navigation as a floating pill.
-- Made playback immersive edge-to-edge: player content ignores browsing-screen safe-area padding and system bars are hidden only while the player is active.
-- Added the supplied `Cute Boy Running.json` animation as the in-player buffering/loading state.
-- Applied the supplied purple owl cinema logo to the launcher icon and startup screen.
-- Enabled AGP 9.3+ R8 code/resource optimization for release builds and removed unused Accompanist dependencies and unreferenced image/Lottie assets.
+**Requirements:** Android Studio, Android SDK 37, and an Android 13+ device or emulator.
 
-## Icon pack integration
+```bash
+git clone https://github.com/cactus-hd/MovieApp_Compose.git
+cd MovieApp_Compose
+./gradlew assembleDebug
+```
 
-The Kubai Icons project does not publish a native Jetpack Compose package. It provides static SVG exports and web-framework packages; SVGs can be converted into Android `VectorDrawable` resources for native Compose. The current build does not add the React/JavaScript packages to the Android app, so it avoids shipping an unnecessary web runtime. See [Kubai Icons](https://icons.kubai.design/) for the source and exportable SVG assets.
+On Windows, use `gradlew.bat assembleDebug`. You can also open the project in Android Studio, sync Gradle, and run the `app` configuration.
 
-## Build
+> **Streaming note:** Playback depends on the availability and compatibility of the source URLs returned by the upstream service. A source may become unavailable or expire independently of the app.
 
-Open the project root in Android Studio, sync Gradle, then run the `app` configuration. Playback depends on the availability and compatibility of the external stream URL returned by the CCloud API.
+## 🙏 Credits
+
+Owly Movie is built on and adapts parts of the open-source **[CCloud](https://github.com/code3-dev/CCloud)** project, including its streaming foundation. Our sincere thanks to the CCloud creators and contributors for sharing their work and providing a great starting point.
+
+CCloud is released under the MIT License. The applicable upstream copyright and license notice are included in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+---
+
+<p align="center">
+  hope ypu enjoy my project. 🎬
+</p>
