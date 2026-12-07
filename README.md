@@ -137,7 +137,5 @@ The interface uses Google's **Material Icons Extended** library with the rounded
 ---
 
 <div align="center">
-  <sub>Made for movie lovers, powered by Kotlin.</sub>
-  <br />
-  <sub>⭐ If Owly Movie is useful to you, consider giving the repository a star.</sub>
+  <img src="reading.gif" alt="Owly Movie Reading Animation" width="280" />
 </div>
