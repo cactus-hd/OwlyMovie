@@ -20,7 +20,8 @@
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.OwlyMovie"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

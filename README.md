@@ -15,7 +15,9 @@ Owly Movie is an Android movie and series discovery app built with **Kotlin** an
 - Save and manage a local watchlist
 - View title information, IMDb ratings, descriptions, seasons, and episodes
 - Select an available source quality and play video with AndroidX Media3
-- Light interface with Google Sans typography and animated Compose UI
+- Light and dark themes with Google Sans typography and animated Compose UI
+- Immersive edge-to-edge playback with a bundled Lottie loading animation
+- Owly custom launcher branding from the supplied cinema-owl artwork
 
 ## Tech Stack
 
@@ -49,8 +51,16 @@ Owly Movie is an Android movie and series discovery app built with **Kotlin** an
 - Kept the stream URL intact and delegated media-type detection to Media3, following CCloud's `MediaItem.fromUri(...)` playback flow.
 - Enabled cleartext traffic to match the upstream manifest for HTTP media sources.
 - Added a persisted Light / Dark theme switch.
-- Restored the first-run onboarding screen with the bundled `sleeping.json` Lottie animation.
+- Kept the first-run onboarding screen and its `sleeping.json` animation.
 - Reworked the main bottom navigation as a floating pill.
+- Made playback immersive edge-to-edge: player content ignores browsing-screen safe-area padding and system bars are hidden only while the player is active.
+- Added the supplied `Cute Boy Running.json` animation as the in-player buffering/loading state.
+- Applied the supplied purple owl cinema logo to the launcher icon and startup screen.
+- Enabled AGP 9.3+ R8 code/resource optimization for release builds and removed unused Accompanist dependencies and unreferenced image/Lottie assets.
+
+## Icon pack integration
+
+The Kubai Icons project does not publish a native Jetpack Compose package. It provides static SVG exports and web-framework packages; SVGs can be converted into Android `VectorDrawable` resources for native Compose. The current build does not add the React/JavaScript packages to the Android app, so it avoids shipping an unnecessary web runtime. See [Kubai Icons](https://icons.kubai.design/) for the source and exportable SVG assets.
 
 ## Build
 

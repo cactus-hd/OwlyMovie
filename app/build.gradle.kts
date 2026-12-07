@@ -21,8 +21,9 @@ android {
 
     buildTypes {
         release {
+            // AGP 9.3+ enables R8 code shrinking and optimized resource shrinking together.
             optimization {
-                enable = false
+                enable = true
             }
         }
     }
@@ -60,8 +61,7 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
 
     //coil
-    implementation ("io.coil-kt:coil-compose:2.4.0")
-    implementation ("com.google.accompanist:accompanist-coil:0.10.0")
+    implementation("io.coil-kt:coil-compose:2.4.0")
 
     // viewModel
     implementation ("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
@@ -71,9 +71,6 @@ dependencies {
 
     //lottie
     implementation("com.airbnb.android:lottie-compose:6.3.0")
-    //pager
-    implementation ("com.google.accompanist:accompanist-pager:0.12.0")
-
     // okhttp
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 

@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -68,9 +71,17 @@ fun navigation(
         MainDestination("Favorites screen", "My List", Icons.Filled.FavoriteBorder)
     )
     val showBottomBar = destinations.any { it.route == currentRoute }
+    val isPlayerRoute = currentRoute == "Player screen"
 
     Scaffold(
         containerColor = OwlyBackground,
+        // Player uses its own immersive system-bar handling and must not inherit
+        // the safe-drawing insets used by the browsing screens.
+        contentWindowInsets = if (isPlayerRoute) {
+            WindowInsets(0, 0, 0, 0)
+        } else {
+            ScaffoldDefaults.contentWindowInsets
+        },
         bottomBar = {
             if (showBottomBar) {
                 FloatingBottomNavigation(
@@ -92,7 +103,9 @@ fun navigation(
         NavHost(
             navController = navController,
             startDestination = "Splash",
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isPlayerRoute) Modifier else Modifier.padding(innerPadding))
         ) {
             composable("Splash") {
                 SplashScreen(navController = navController)
