@@ -1,5 +1,6 @@
 <div align="center">
-  <img src="assets/owly-logo.svg" alt="Owly Movie logo" width="112" />
+  <img src="app/src/main/res/drawable
+/owly_logo.webp" alt="Owly Movie logo" width="112" />
   <h1>Owly Movie</h1>
   <p><strong>Discover stories. Build your watchlist. Press play.</strong></p>
   <p>A movie and TV-series discovery app for Android, crafted with Kotlin and Jetpack Compose.</p>
