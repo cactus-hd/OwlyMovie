@@ -79,7 +79,7 @@ fun bannerscreen(navController: NavController) {
                 LoaderAnimation(modifier = Modifier.size(310.dp), anim = R.raw.sleeping)
             }
         }
-
+//ahhhhhh
         Button(
             onClick = {
                 context.getSharedPreferences(OWLY_PREFERENCES, Context.MODE_PRIVATE)
