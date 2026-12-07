@@ -6,6 +6,14 @@
 
 An Android application built with **Jetpack Compose** to display the **IMDb Top 250 movies**.
 
+## Preview
+
+<p align="center">
+  <img src="1.jpg" width="30%" alt="MovieApp Screenshot 1" />
+  <img src="2.jpg" width="30%" alt="MovieApp Screenshot 2" />
+  <img src="3.jpg" width="30%" alt="MovieApp Screenshot 3" />
+</p>
+
 ## Tech Stack
 
 - Kotlin
@@ -28,3 +36,4 @@ An Android application built with **Jetpack Compose** to display the **IMDb Top 
    ```
 2. Open the project in Android Studio.
 3. Let Gradle sync, then run the `app` configuration on an emulator or Android device.
+:::
