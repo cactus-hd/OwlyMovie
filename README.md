@@ -134,10 +134,6 @@ Owly Movie builds on and adapts parts of the open-source [CCloud](https://github
 
 The interface uses Google's **Material Icons Extended** library with the rounded icon style. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for third-party license details.
 
-## Contributing
-
-Ideas, bug reports, and improvements are welcome. Open an [issue](https://github.com/cactus-hd/OwlyMovie/issues) to report a problem or suggest an enhancement, or submit a pull request with a clear description of the change.
-
 ---
 
 <div align="center">
