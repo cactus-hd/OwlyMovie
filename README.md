@@ -4,8 +4,6 @@
   <p><strong>Discover stories. Build your watchlist. Press play.</strong></p>
   <p>A movie and TV-series discovery app for Android, crafted with Kotlin and Jetpack Compose.</p>
   <p>
-    <a href="https://github.com/cactus-hd/OwlyMovie"><img src="https://img.shields.io/github/stars/cactus-hd/OwlyMovie?style=for-the-badge&logo=github&label=STARS" alt="GitHub stars" /></a>
-    <a href="https://github.com/cactus-hd/OwlyMovie/network/members"><img src="https://img.shields.io/github/forks/cactus-hd/OwlyMovie?style=for-the-badge&logo=github&label=FORKS" alt="GitHub forks" /></a>
     <img src="https://img.shields.io/badge/PLATFORM-ANDROID-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" />
     <img src="https://img.shields.io/badge/BUILT%20WITH-KOTLIN-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
     <img src="https://img.shields.io/badge/UI-JETPACK%20COMPOSE-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
