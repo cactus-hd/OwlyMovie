@@ -3,6 +3,7 @@ package com.amir.movieapp.utils
 import android.content.Context
 import android.content.SharedPreferences
 import com.amir.movieapp.models.Movie
+import com.amir.movieapp.models.isAllowedCatalogueItem
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
@@ -19,7 +20,7 @@ object FavoriteManager {
         val json = getPrefs(context).getString(KEY_FAVORITES, null) ?: return emptyList()
         val type = object : TypeToken<List<Movie>>() {}.type
         return try {
-            gson.fromJson(json, type) ?: emptyList()
+            (gson.fromJson<List<Movie>>(json, type) ?: emptyList()).filter { it.isAllowedCatalogueItem() }
         } catch (e: Exception) {
             emptyList()
         }
@@ -32,6 +33,7 @@ object FavoriteManager {
     }
 
     fun toggleFavorite(context: Context, movie: Movie): Boolean {
+        if (!movie.isAllowedCatalogueItem()) return false
         val currentList = getFavorites(context).toMutableList()
         val existingIndex = currentList.indexOfFirst {
             it.id == movie.id && it.type == movie.type

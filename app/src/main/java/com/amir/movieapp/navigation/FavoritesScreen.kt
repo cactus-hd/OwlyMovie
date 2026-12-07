@@ -1,5 +1,6 @@
 package com.amir.movieapp.navigation
 
+import compose.icons.feather.FeatherIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,9 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,7 +53,7 @@ fun FavoritesScreen(navController: NavController, movieViewModel: MovieViewModel
                 },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OwlyInk)
+                        Icon(FeatherIcons.ArrowLeft, contentDescription = "Back", tint = OwlyInk)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = OwlyBackground)
@@ -68,7 +66,7 @@ fun FavoritesScreen(navController: NavController, movieViewModel: MovieViewModel
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.FavoriteBorder, contentDescription = null, tint = OwlyAccent, modifier = Modifier.padding(bottom = 12.dp).size(52.dp))
+                    Icon(FeatherIcons.Heart, contentDescription = null, tint = OwlyAccent, modifier = Modifier.padding(bottom = 12.dp).size(52.dp))
                     Text("Your list is waiting", style = MaterialTheme.typography.titleLarge, color = OwlyInk)
                     Text(
                         "Save films and series you want to come back to. They will show up here.",

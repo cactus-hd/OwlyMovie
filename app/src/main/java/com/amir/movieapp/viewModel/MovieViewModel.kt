@@ -13,6 +13,7 @@ import com.amir.movieapp.models.Movie
 import com.amir.movieapp.models.Poster
 import com.amir.movieapp.models.Season
 import com.amir.movieapp.models.Series
+import com.amir.movieapp.models.isAllowedCatalogueItem
 import com.amir.movieapp.repository.GenreRepository
 import com.amir.movieapp.repository.MovieRepository
 import com.amir.movieapp.repository.SearchRepository
@@ -39,6 +40,8 @@ class MovieViewModel : ViewModel() {
     private var contentJob: Job? = null
     private var detailsJob: Job? = null
     private var contentRequestVersion = 0
+    private var consecutiveFilteredPages = 0
+    private val maxConsecutiveFilteredPages = 8
 
     init {
         loadGenres()
@@ -76,6 +79,7 @@ class MovieViewModel : ViewModel() {
 
     private fun resetCatalog(transform: (ScreenState) -> ScreenState) {
         contentRequestVersion++
+        consecutiveFilteredPages = 0
         contentJob?.cancel()
         state = transform(state).copy(
             movies = emptyList(),
@@ -91,6 +95,7 @@ class MovieViewModel : ViewModel() {
         if (state.isLoading) return
         if (state.isEndReached) {
             contentRequestVersion++
+            consecutiveFilteredPages = 0
             state = state.copy(page = 0, isEndReached = false, error = null)
         }
         loadNextItems()
@@ -124,16 +129,28 @@ class MovieViewModel : ViewModel() {
 
                 if (requestVersion != contentRequestVersion) return@launch
 
-                if (newItems.isEmpty()) {
+                val safeItems = newItems.filter { it.isAllowedCatalogueItem() }
+                val knownKeys = state.movies.mapTo(mutableSetOf()) { "${it.type}_${it.id}" }
+                val uniqueItems = safeItems.filter { "${it.type}_${it.id}" !in knownKeys }
+
+                if (uniqueItems.isEmpty() && newItems.isNotEmpty() && consecutiveFilteredPages < maxConsecutiveFilteredPages) {
+                    // A page may contain only injected 10/10 entries or duplicate rows.
+                    // Skip a bounded number of such pages rather than ending the catalogue early.
+                    consecutiveFilteredPages++
+                    state = state.copy(page = requestedPage + 1, isLoading = false, error = null)
+                    loadNextItems()
+                    return@launch
+                }
+
+                if (uniqueItems.isEmpty()) {
                     state = state.copy(isEndReached = true, isLoading = false)
                 } else {
-                    val knownIds = state.movies.mapTo(mutableSetOf()) { it.id }
-                    val uniqueItems = newItems.filter { it.id !in knownIds }
+                    consecutiveFilteredPages = 0
                     state = state.copy(
                         movies = state.movies + uniqueItems,
                         page = requestedPage + 1,
                         isLoading = false,
-                        isEndReached = uniqueItems.isEmpty()
+                        isEndReached = false
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -172,7 +189,7 @@ class MovieViewModel : ViewModel() {
             try {
                 val result = searchRepository.search(query.trim())
                 state = state.copy(
-                    searchResults = result.posters,
+                    searchResults = result.posters.filter { it.isAllowedCatalogueItem() },
                     isSearchLoading = false
                 )
             } catch (cancelled: CancellationException) {

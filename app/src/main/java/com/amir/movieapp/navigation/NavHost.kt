@@ -1,5 +1,6 @@
 package com.amir.movieapp.navigation
 
+import compose.icons.feather.FeatherIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,18 +12,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,17 +63,17 @@ fun navigation(
     val currentRoute = backStackEntry?.destination?.route
 
     val destinations = listOf(
-        MainDestination("Home screen", "Home", Icons.Filled.Home),
-        MainDestination("Search screen", "Search", Icons.Filled.Search),
-        MainDestination("Favorites screen", "My List", Icons.Filled.FavoriteBorder)
+        MainDestination("Home screen", "Home", FeatherIcons.Home),
+        MainDestination("Search screen", "Search", FeatherIcons.Search),
+        MainDestination("Favorites screen", "My List", FeatherIcons.Heart)
     )
     val showBottomBar = destinations.any { it.route == currentRoute }
     val isPlayerRoute = currentRoute == "Player screen"
 
     Scaffold(
         containerColor = OwlyBackground,
-        // Player uses its own immersive system-bar handling and must not inherit
-        // the safe-drawing insets used by the browsing screens.
+        // Browsing screens use Material 3's standard insets. The player opts out
+        // because it handles immersive system bars itself.
         contentWindowInsets = if (isPlayerRoute) {
             WindowInsets(0, 0, 0, 0)
         } else {
@@ -149,6 +146,7 @@ fun navigation(
                     navController = navController,
                     encodedTitle = sourceEntry?.savedStateHandle?.get<String>("owly_player_title").orEmpty(),
                     encodedUrl = sourceEntry?.savedStateHandle?.get<String>("owly_player_url").orEmpty(),
+                    availableSourcesJson = sourceEntry?.savedStateHandle?.get<String>("owly_player_sources").orEmpty(),
                     isDarkTheme = isDarkTheme
                 )
             }

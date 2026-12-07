@@ -8,8 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,16 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,7 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,15 +64,15 @@ import com.amir.movieapp.models.Source
 import com.amir.movieapp.ui.theme.OwlyAccent
 import com.amir.movieapp.ui.theme.OwlyAccentSoft
 import com.amir.movieapp.ui.theme.OwlyBackground
-import com.amir.movieapp.ui.theme.OwlyDark
 import com.amir.movieapp.ui.theme.OwlyInk
 import com.amir.movieapp.ui.theme.OwlyMuted
 import com.amir.movieapp.ui.theme.OwlyRating
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
+import compose.icons.feather.FeatherIcons
 
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun DetailsScreen(
     navController: NavController,
@@ -92,7 +83,6 @@ fun DetailsScreen(
     val context = LocalContext.current
     val state = movieViewModel.state
     val isSeries = type == "serie"
-
     val currentMovie = remember(state.movies, state.favoriteMovies, state.searchResults, id, type) {
         state.movies.firstOrNull { it.id == id && it.type == type }
             ?: state.favoriteMovies.firstOrNull { it.id == id && it.type == type }
@@ -100,167 +90,159 @@ fun DetailsScreen(
             ?: Movie(id = id, title = "Title unavailable", type = type)
     }
     val isFavorite = movieViewModel.isFavorite(id, type)
-    val playableMovieSources = remember(currentMovie.sources) {
-        currentMovie.sources.filter { it.url.isNotBlank() }
-    }
+    val movieSources = remember(currentMovie.sources) { currentMovie.sources.filter { it.url.isNotBlank() } }
     val firstPlayableEpisode = remember(state.seasons) {
-        state.seasons.asSequence()
-            .flatMap { it.episodes.asSequence() }
+        state.seasons.asSequence().flatMap { it.episodes.asSequence() }
             .firstOrNull { episode -> episode.sources.any { it.url.isNotBlank() } }
     }
-    val heroPlaySources = if (isSeries) {
-        firstPlayableEpisode?.sources.orEmpty().filter { it.url.isNotBlank() }
-    } else {
-        playableMovieSources
-    }
-    val heroPlayTitle = if (isSeries) firstPlayableEpisode?.title ?: currentMovie.title else currentMovie.title
+    val primarySources = if (isSeries) firstPlayableEpisode?.sources.orEmpty().filter { it.url.isNotBlank() } else movieSources
+    val primaryPlayTitle = if (isSeries) firstPlayableEpisode?.title ?: currentMovie.title else currentMovie.title
 
-    var showOverview by remember(id) { mutableStateOf(false) }
+    var overviewExpanded by remember(id) { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var pendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var pendingTitle by remember { mutableStateOf("") }
 
     LaunchedEffect(id, type) {
         movieViewModel.loadFavorites(context)
-        movieViewModel.loadMovieDetails(id = id, isSeries = isSeries)
+        movieViewModel.loadMovieDetails(id, isSeries)
+    }
+
+    fun playSources(title: String, sources: List<Source>) {
+        val valid = sources.filter { it.url.isNotBlank() }
+        when (valid.size) {
+            0 -> Unit
+            1 -> navigateToPlayer(navController, title, valid.first(), valid)
+            else -> {
+                pendingTitle = title
+                pendingSources = valid
+                showQualityDialog = true
+            }
+        }
     }
 
     Scaffold(containerColor = OwlyBackground) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 34.dp)
+            contentPadding = PaddingValues(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            item(key = "hero") {
-                AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 18 }) {
+            item(key = "detail_hero") {
+                AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 16 }) {
                     DetailHero(
                         movie = currentMovie,
+                        isSeries = isSeries,
                         isFavorite = isFavorite,
+                        playEnabled = primarySources.isNotEmpty(),
                         onBack = { navController.popBackStack() },
                         onFavorite = { movieViewModel.toggleFavorite(context, currentMovie) },
-                        onPlay = {
-                            when (heroPlaySources.size) {
-                                1 -> navigateToPlayer(navController, heroPlayTitle, heroPlaySources.first())
-                                in 2..Int.MAX_VALUE -> {
-                                    pendingTitle = heroPlayTitle
-                                    pendingSources = heroPlaySources
-                                    showQualityDialog = true
-                                }
-                            }
-                        },
-                        playEnabled = heroPlaySources.isNotEmpty(),
-                        isSeries = isSeries
+                        onPlay = { playSources(primaryPlayTitle, primarySources) }
                     )
                 }
             }
 
-            item(key = "metadata") {
-                AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically(initialOffsetY = { it / 8 })) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 21.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (currentMovie.imdb > 0.0) {
-                                InfoPill {
-                                    Icon(Icons.Filled.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(15.dp))
-                                    Text(String.format("%.1f IMDb", currentMovie.imdb), color = OwlyInk, style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                            if (currentMovie.year > 0) InfoPill { Text(currentMovie.year.toString(), color = OwlyInk, style = MaterialTheme.typography.labelLarge) }
-                            currentMovie.duration?.takeIf { it.isNotBlank() }?.let { duration ->
-                                InfoPill {
-                                    Icon(Icons.Filled.Schedule, contentDescription = null, tint = OwlyMuted, modifier = Modifier.size(14.dp))
-                                    Text(duration, color = OwlyInk, style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
+            item(key = "quick_facts") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 22.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (currentMovie.imdb > 0.0 && currentMovie.imdb < 10.0) {
+                            QuickFact(icon = FeatherIcons.Star, value = String.format("%.1f / 10", currentMovie.imdb), label = "IMDb", accent = true, modifier = Modifier.weight(1f))
                         }
+                        if (currentMovie.year > 0) {
+                            QuickFact(icon = FeatherIcons.Calendar, value = currentMovie.year.toString(), label = "Release", modifier = Modifier.weight(1f))
+                        }
+                        currentMovie.duration?.takeIf { it.isNotBlank() }?.let {
+                            QuickFact(icon = FeatherIcons.Clock, value = it, label = "Duration", modifier = Modifier.weight(1f))
+                        }
+                    }
 
-                        if (currentMovie.genres.isNotEmpty()) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                currentMovie.genres.forEach { genre ->
-                                    Box(
-                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(OwlySurface).padding(horizontal = 11.dp, vertical = 7.dp)
-                                    ) {
-                                        Text(genre.title, color = OwlyMuted, style = MaterialTheme.typography.labelMedium)
+                    if (currentMovie.genres.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("Genres", style = MaterialTheme.typography.titleSmall, color = OwlyInk)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(currentMovie.genres.take(6), key = { it.id }) { genre ->
+                                    Surface(color = OwlySurfaceSoft, shape = RoundedCornerShape(9.dp)) {
+                                        Text(genre.title, color = OwlyMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
+                                    }
+                                }
+                                if (currentMovie.genres.size > 6) {
+                                    item {
+                                        Surface(color = OwlyAccentSoft, shape = RoundedCornerShape(9.dp)) {
+                                            Text("+${currentMovie.genres.size - 6}", color = OwlyAccent, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
 
-                        if (currentMovie.description.isNotBlank()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Storyline", style = MaterialTheme.typography.titleLarge, color = OwlyInk)
-                                Text(
-                                    text = currentMovie.description,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = OwlyMuted,
-                                    maxLines = if (showOverview) Int.MAX_VALUE else 4,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (currentMovie.description.length > 180) {
-                                    Text(
-                                        if (showOverview) "Show less" else "Read more",
-                                        color = OwlyAccent,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        modifier = Modifier.clickable { showOverview = !showOverview }
-                                    )
-                                }
+            if (currentMovie.description.isNotBlank()) {
+                item(key = "overview") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text("Overview", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
+                        Text(
+                            currentMovie.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = OwlyMuted,
+                            maxLines = if (overviewExpanded) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (currentMovie.description.length > 220) {
+                            TextButton(onClick = { overviewExpanded = !overviewExpanded }, contentPadding = PaddingValues(0.dp)) {
+                                Text(if (overviewExpanded) "Read less" else "Read full overview", color = OwlyAccent, style = MaterialTheme.typography.labelLarge)
                             }
                         }
+                    }
+                }
+            }
 
-                        if (isSeries) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Episodes", style = MaterialTheme.typography.headlineSmall, color = OwlyInk, modifier = Modifier.weight(1f))
-                                if (state.seasons.isNotEmpty()) {
-                                    Text("${state.seasons.size} seasons", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
-                                }
-                            }
-                        }
+            if (currentMovie.country.isNotEmpty()) {
+                item(key = "countries") {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Country", style = MaterialTheme.typography.titleSmall, color = OwlyInk)
+                        Text(currentMovie.country.take(3).joinToString(" · ") { it.title }, style = MaterialTheme.typography.bodyMedium, color = OwlyMuted)
                     }
                 }
             }
 
             if (isSeries) {
+                item(key = "episodes_heading") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Episodes", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
+                            Text("Pick up where the story continues", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+                        }
+                        if (state.seasons.isNotEmpty()) {
+                            Text("${state.seasons.size} seasons", style = MaterialTheme.typography.labelMedium, color = OwlyMuted)
+                        }
+                    }
+                }
                 when {
-                    state.isDetailsLoading -> {
-                        item(key = "seasons_loading") {
-                            Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = OwlyAccent, strokeWidth = 2.5.dp)
-                            }
+                    state.isDetailsLoading -> item(key = "seasons_loading") {
+                        Box(Modifier.fillMaxWidth().padding(34.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = OwlyAccent, strokeWidth = 2.3.dp)
                         }
                     }
-                    state.seasons.isNotEmpty() -> {
-                        item(key = "seasons") {
-                            SeasonsSection(
-                                seasons = state.seasons,
-                                onEpisodePlayClick = { episodeTitle, sources ->
-                                    val availableSources = sources.filter { it.url.isNotBlank() }
-                                    when (availableSources.size) {
-                                        0 -> Unit
-                                        1 -> navigateToPlayer(navController, episodeTitle, availableSources.first())
-                                        else -> {
-                                            pendingTitle = episodeTitle
-                                            pendingSources = availableSources
-                                            showQualityDialog = true
-                                        }
-                                    }
-                                }
-                            )
-                        }
+                    state.seasons.isNotEmpty() -> item(key = "seasons") {
+                        SeasonsSection(seasons = state.seasons) { episodeTitle, sources -> playSources(episodeTitle, sources) }
                     }
-                    else -> {
-                        item(key = "no_seasons") {
-                            Text(
-                                state.detailsError ?: "No episodes are available for this series yet.",
-                                color = OwlyMuted,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp)
-                            )
-                        }
+                    else -> item(key = "no_seasons") {
+                        Text(
+                            state.detailsError ?: "No episodes are available for this series yet.",
+                            color = OwlyMuted,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                        )
                     }
                 }
             }
@@ -270,27 +252,24 @@ fun DetailsScreen(
     if (showQualityDialog) {
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
-            title = { Text("Choose streaming quality", color = OwlyInk, style = MaterialTheme.typography.titleLarge) },
+            title = { Text("Choose quality", color = OwlyInk, style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pendingSources.filter { it.url.isNotBlank() }.forEach { source ->
+                    pendingSources.forEach { source ->
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 showQualityDialog = false
-                                navigateToPlayer(navController, "$pendingTitle (${source.quality})", source)
+                                navigateToPlayer(navController, "$pendingTitle (${source.quality})", source, pendingSources)
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = OwlySurfaceSoft
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(source.quality.ifBlank { "Standard" }, color = OwlyInk, style = MaterialTheme.typography.titleSmall)
                                     Text(source.type.uppercase(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
                                 }
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = OwlyAccent)
+                                Icon(FeatherIcons.Play, contentDescription = "Play", tint = OwlyAccent)
                             }
                         }
                     }
@@ -306,16 +285,14 @@ fun DetailsScreen(
 @Composable
 private fun DetailHero(
     movie: Movie,
+    isSeries: Boolean,
     isFavorite: Boolean,
+    playEnabled: Boolean,
     onBack: () -> Unit,
     onFavorite: () -> Unit,
-    onPlay: () -> Unit,
-    playEnabled: Boolean,
-    isSeries: Boolean
+    onPlay: () -> Unit
 ) {
-    Box(
-        modifier = Modifier.fillMaxWidth().height(510.dp).background(OwlyDark)
-    ) {
+    Box(Modifier.fillMaxWidth().height(470.dp).background(Color(0xFF11151D))) {
         AsyncImage(
             model = movie.cover.ifEmpty { movie.image },
             contentDescription = movie.title,
@@ -323,107 +300,101 @@ private fun DetailHero(
             contentScale = ContentScale.Crop
         )
         Box(
-            modifier = Modifier.fillMaxSize().background(
+            Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.45f),
-                    0.30f to Color.Black.copy(alpha = 0.04f),
-                    0.57f to Color.Black.copy(alpha = 0.30f),
+                    0f to Color.Black.copy(alpha = 0.46f),
+                    0.30f to Color.Black.copy(alpha = 0.12f),
+                    0.58f to Color.Black.copy(alpha = 0.28f),
                     1f to Color.Black.copy(alpha = 0.94f)
                 )
             )
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-            }
-            IconButton(onClick = onFavorite, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))) {
-                Icon(
-                    if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remove from watchlist" else "Add to watchlist",
-                    tint = if (isFavorite) OwlyAccent else Color.White
-                )
-            }
+            PlayerTopAction(icon = FeatherIcons.ArrowLeft, description = "Back", onClick = onBack)
+            PlayerTopAction(icon = FeatherIcons.Heart, description = if (isFavorite) "Remove from My List" else "Add to My List", onClick = onFavorite, tint = if (isFavorite) OwlyAccent else Color.White)
         }
-
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp, vertical = 25.dp),
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp, vertical = 23.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            Text(
-                if (isSeries) "OWLY SERIES" else "OWLY ORIGINALS & PICKS",
-                color = Color.White.copy(alpha = 0.78f),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp
-            )
-            Text(
-                movie.title,
-                color = Color.White,
-                style = MaterialTheme.typography.displayMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(if (isSeries) "OWLY SERIES" else "OWLY MOVIE", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
+            Text(movie.title, color = Color.White, style = MaterialTheme.typography.displayMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (movie.year > 0) Text(movie.year.toString(), color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.labelLarge)
+                if (movie.year > 0) Text(movie.year.toString(), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge)
                 if (movie.year > 0 && movie.duration != null) Text("·", color = Color.White.copy(alpha = 0.7f))
-                movie.duration?.let { Text(it, color = Color.White.copy(alpha = 0.88f), style = MaterialTheme.typography.labelLarge) }
-                if (movie.imdb > 0.0) {
-                    Text("·", color = Color.White.copy(alpha = 0.7f))
-                    Icon(Icons.Filled.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(14.dp))
+                movie.duration?.let { Text(it, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge) }
+                if (movie.imdb > 0.0 && movie.imdb < 10.0) {
+                    Icon(FeatherIcons.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(14.dp))
                     Text(String.format("%.1f", movie.imdb), color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
             Button(
                 onClick = onPlay,
                 enabled = playEnabled,
-                modifier = Modifier.fillMaxWidth().height(54.dp).padding(top = 2.dp),
-                shape = RoundedCornerShape(15.dp),
+                modifier = Modifier.fillMaxWidth().height(53.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White,
-                    contentColor = OwlyInk,
-                    disabledContainerColor = Color.White.copy(alpha = 0.75f),
-                    disabledContentColor = OwlyMuted
+                    contentColor = Color(0xFF202226),
+                    disabledContainerColor = Color.White.copy(alpha = 0.74f),
+                    disabledContentColor = Color(0xFF777D87)
                 )
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(21.dp))
+                Icon(FeatherIcons.Play, contentDescription = null, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        !playEnabled -> "Playback unavailable"
-                        isSeries -> "Play first episode"
-                        else -> "Play movie"
-                    },
-                    fontWeight = FontWeight.Bold
-                )
+                Text(if (!playEnabled) "Playback unavailable" else if (isSeries) "Play first episode" else "Play movie", fontWeight = FontWeight.Bold)
             }
         }
     }
 }
 
 @Composable
-private fun InfoPill(content: @Composable () -> Unit) {
-    Surface(color = OwlySurface, shape = RoundedCornerShape(10.dp)) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) { content() }
+private fun PlayerTopAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    tint: Color = Color.White
+) {
+    IconButton(onClick = onClick, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.36f))) {
+        Icon(icon, contentDescription = description, tint = tint)
+    }
+}
+
+@Composable
+private fun QuickFact(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String,
+    label: String,
+    accent: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = OwlySurface,
+        shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, OwlySurfaceSoft)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(icon, contentDescription = null, tint = if (accent) OwlyRating else OwlyMuted, modifier = Modifier.size(17.dp))
+            Text(value, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun SeasonsSection(
-    seasons: List<Season>,
-    onEpisodePlayClick: (String, List<Source>) -> Unit
-) {
+fun SeasonsSection(seasons: List<Season>, onEpisodePlayClick: (String, List<Source>) -> Unit) {
     var selectedSeasonIndex by remember(seasons) { mutableIntStateOf(0) }
     val currentSeason = seasons.getOrNull(selectedSeasonIndex)
-
     Column(modifier = Modifier.fillMaxWidth()) {
         ScrollableTabRow(
             selectedTabIndex = selectedSeasonIndex,
@@ -438,7 +409,7 @@ fun SeasonsSection(
                     onClick = { selectedSeasonIndex = index },
                     text = {
                         Text(
-                            text = season.title.ifBlank { "Season ${index + 1}" },
+                            season.title.ifBlank { "Season ${index + 1}" },
                             color = if (selectedSeasonIndex == index) OwlyAccent else OwlyMuted,
                             fontWeight = if (selectedSeasonIndex == index) FontWeight.Bold else FontWeight.Medium
                         )
@@ -448,87 +419,66 @@ fun SeasonsSection(
         }
         Spacer(Modifier.height(12.dp))
         if (currentSeason != null && currentSeason.episodes.isNotEmpty()) {
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 currentSeason.episodes.forEachIndexed { index, episode ->
-                    EpisodeCard(
-                        episode = episode,
-                        episodeNumber = index + 1,
-                        onPlayClick = { onEpisodePlayClick(episode.title, episode.sources) }
-                    )
+                    EpisodeCard(episode, index + 1) { onEpisodePlayClick(episode.title, episode.sources) }
                 }
             }
         } else {
-            Text(
-                "No episodes in this season.",
-                color = OwlyMuted,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp)
-            )
+            Text("No episodes in this season.", color = OwlyMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp))
         }
     }
 }
 
 @Composable
 fun EpisodeCard(episode: Episode, episodeNumber: Int, onPlayClick: () -> Unit) {
+    val hasStream = episode.sources.any { it.url.isNotBlank() }
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = episode.sources.any { it.url.isNotBlank() }, onClick = onPlayClick),
+        modifier = Modifier.fillMaxWidth().clickable(enabled = hasStream, onClick = onPlayClick),
         colors = CardDefaults.cardColors(containerColor = OwlySurface),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier.size(116.dp, 76.dp).clip(RoundedCornerShape(11.dp)).background(OwlySurfaceSoft),
-                contentAlignment = Alignment.Center
-            ) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(116.dp, 76.dp).clip(RoundedCornerShape(11.dp)).background(OwlySurfaceSoft), contentAlignment = Alignment.Center) {
                 if (episode.image.isNotBlank()) {
-                    AsyncImage(
-                        model = episode.image,
-                        contentDescription = episode.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
+                    AsyncImage(episode.image, contentDescription = episode.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
-                Surface(color = Color.Black.copy(alpha = 0.56f), shape = CircleShape, modifier = Modifier.size(35.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play episode", tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.19f)))
+                Surface(color = Color.Black.copy(alpha = 0.55f), shape = CircleShape, modifier = Modifier.size(34.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(FeatherIcons.Play, contentDescription = "Play episode", tint = Color.White, modifier = Modifier.size(18.dp)) }
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("EPISODE $episodeNumber", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 Text(episode.title, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                episode.duration?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
-                }
-                if (episode.sources.isEmpty()) {
-                    Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
-                }
+                episode.duration?.takeIf { it.isNotBlank() }?.let { Text(it, color = OwlyMuted, style = MaterialTheme.typography.labelSmall) }
+                if (!hasStream) Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
             }
-            if (episode.sources.isNotEmpty()) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = OwlyAccent, modifier = Modifier.padding(horizontal = 5.dp))
-            }
+            if (hasStream) Icon(FeatherIcons.Play, contentDescription = "Play", tint = OwlyAccent, modifier = Modifier.padding(horizontal = 5.dp))
         }
     }
 }
 
-private fun navigateToPlayer(navController: NavController, title: String, source: Source) {
+private fun navigateToPlayer(navController: NavController, title: String, source: Source, sources: List<Source> = listOf(source)) {
     val streamUrl = source.url.trim()
     if (streamUrl.isBlank()) return
-
-    // Keep the original URL intact. Stream URLs frequently contain signed query
-    // parameters (&, =, %, #) and should not be transported inside a route string.
+    val validSources = sources.filter { it.url.isNotBlank() }
+    val sourcesJson = org.json.JSONArray().apply {
+        validSources.forEach { item ->
+            put(org.json.JSONObject().apply {
+                put("id", item.id)
+                put("quality", item.quality)
+                put("type", item.type)
+                put("url", item.url)
+            })
+        }
+    }.toString()
     navController.currentBackStackEntry?.savedStateHandle?.apply {
         set("owly_player_title", title)
         set("owly_player_url", streamUrl)
+        set("owly_player_sources", sourcesJson)
     }
     navController.navigate("Player screen")
 }

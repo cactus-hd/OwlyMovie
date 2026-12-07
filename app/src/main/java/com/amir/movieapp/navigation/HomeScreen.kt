@@ -2,11 +2,11 @@ package com.amir.movieapp.navigation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,25 +29,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FilterAlt
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -68,24 +59,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import com.amir.movieapp.R
 import com.amir.movieapp.models.ContentType
 import com.amir.movieapp.models.FilterType
+import com.amir.movieapp.models.Genre
 import com.amir.movieapp.models.Movie
+import com.amir.movieapp.models.isAllowedCatalogueItem
 import com.amir.movieapp.ui.theme.OwlyAccent
-import com.amir.movieapp.ui.theme.OwlyDark
 import com.amir.movieapp.ui.theme.OwlyAccentSoft
 import com.amir.movieapp.ui.theme.OwlyBackground
 import com.amir.movieapp.ui.theme.OwlyInk
@@ -94,10 +85,11 @@ import com.amir.movieapp.ui.theme.OwlyMuted
 import com.amir.movieapp.ui.theme.OwlyRating
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import com.amir.movieapp.viewModel.MovieViewModel
+import compose.icons.feather.FeatherIcons
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun homescreen(
     navController: NavController,
@@ -108,24 +100,43 @@ fun homescreen(
     val context = LocalContext.current
     val state = movieViewModel.state
     var showFilters by remember { mutableStateOf(false) }
-    var pendingFilterType by remember { mutableStateOf(state.filterType) }
-    var pendingGenreId by remember { mutableIntStateOf(state.selectedGenreId) }
+    var pendingFilterType by remember(state.filterType) { mutableStateOf(state.filterType) }
+    var pendingGenreId by remember(state.selectedGenreId) { mutableIntStateOf(state.selectedGenreId) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    LaunchedEffect(Unit) {
-        movieViewModel.loadFavorites(context)
+    LaunchedEffect(Unit) { movieViewModel.loadFavorites(context) }
+
+    val distinctMovies = remember(state.movies) {
+        state.movies.filter { it.isAllowedCatalogueItem() }.distinctBy { "${it.type}_${it.id}" }
+    }
+    val featuredPicks = remember(distinctMovies) {
+        val rated = distinctMovies.filter { it.imdb in 0.1..9.9 }.sortedByDescending { it.imdb }
+        (rated + distinctMovies.filterNot { movie -> rated.any { it.id == movie.id && it.type == movie.type } })
+            .distinctBy { "${it.type}_${it.id}" }
+            .take(5)
+    }
+    val pagerState = rememberPagerState(pageCount = { featuredPicks.size.coerceAtLeast(1) })
+
+    LaunchedEffect(featuredPicks.size) {
+        if (featuredPicks.size > 1) {
+            while (true) {
+                delay(3_000)
+                val nextPage = (pagerState.currentPage + 1) % featuredPicks.size
+                pagerState.animateScrollToPage(nextPage)
+            }
+        }
     }
 
-    val featuredMovie = remember(state.movies) {
-        state.movies.maxByOrNull { it.imdb.takeIf { rating -> rating > 0.0 } ?: 0.0 }
-            ?: state.movies.firstOrNull()
-    }
-    val topRated = remember(state.movies, featuredMovie) {
-        state.movies.asSequence()
-            .filter { it.imdb > 0.0 && it.id != featuredMovie?.id }
+    val topRated = remember(distinctMovies) {
+        distinctMovies.filter { it.imdb in 7.0..9.9 }
             .sortedByDescending { it.imdb }
-            .take(12)
-            .toList()
+            .take(14)
+    }
+    val genreRows = remember(distinctMovies, state.genres) {
+        state.genres.mapNotNull { genre ->
+            val matching = distinctMovies.filter { item -> item.genres.any { it.id == genre.id } }
+            if (matching.size >= 3) genre to matching.take(16) else null
+        }
     }
 
     Scaffold(
@@ -140,11 +151,9 @@ fun homescreen(
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(25.dp)
         ) {
             item(key = "content_type") {
                 ContentTypeSwitcher(
@@ -154,27 +163,31 @@ fun homescreen(
                 )
             }
 
-            item(key = "filters") {
+            item(key = "catalog_controls") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = when (state.filterType) {
-                            FilterType.DEFAULT -> "Latest releases"
-                            FilterType.BY_IMDB -> "Highest rated"
-                            FilterType.BY_YEAR -> "By release year"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = OwlyMuted,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            when (state.filterType) {
+                                FilterType.DEFAULT -> "Latest releases"
+                                FilterType.BY_IMDB -> "Highest rated"
+                                FilterType.BY_YEAR -> "By release year"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = OwlyInk
+                        )
+                        Text(
+                            if (state.selectedGenreId == 0) "A handpicked mix from the catalogue" else state.genres.firstOrNull { it.id == state.selectedGenreId }?.title.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OwlyMuted
+                        )
+                    }
                     Surface(
                         color = OwlySurface,
                         shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 1.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, OwlyLine.copy(alpha = 0.72f)),
                         modifier = Modifier.clickable {
                             pendingFilterType = state.filterType
                             pendingGenreId = state.selectedGenreId
@@ -182,60 +195,91 @@ fun homescreen(
                         }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.FilterAlt, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(17.dp))
+                            Icon(FeatherIcons.Filter, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(16.dp))
                             Text("Filter", color = OwlyInk, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
             }
 
-            if (state.movies.isEmpty() && state.isLoading) {
-                item(key = "loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(380.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = OwlyAccent, strokeWidth = 3.dp)
+            if (distinctMovies.isEmpty() && state.isLoading) {
+                item(key = "initial_loading") {
+                    Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = OwlyAccent, strokeWidth = 2.5.dp)
                     }
                 }
-            } else if (state.movies.isEmpty()) {
-                item(key = "empty") {
+            } else if (distinctMovies.isEmpty()) {
+                item(key = "empty_catalog") {
                     EmptyCatalog(
-                        title = if (state.error != null) "We couldn't load the catalog" else "Nothing here yet",
+                        title = if (state.error != null) "We couldn't load the catalogue" else "Nothing here yet",
                         description = state.error ?: "Try changing the filters or check your connection.",
                         actionLabel = "Try again",
                         onAction = movieViewModel::retryCatalog
                     )
                 }
             } else {
-                if (featuredMovie != null) {
-                    item(key = "featured") {
-                        AnimatedVisibility(
-                            visible = true,
-                            enter = fadeIn() + slideInVertically { it / 10 }
-                        ) {
-                            FeaturedMovieCard(
-                                movie = featuredMovie,
-                                isFavorite = movieViewModel.isFavorite(featuredMovie.id, featuredMovie.type),
-                                onOpen = { openDetails(navController, featuredMovie.type, featuredMovie.id) },
-                                onFavorite = { movieViewModel.toggleFavorite(context, featuredMovie) },
-                                modifier = Modifier.padding(horizontal = 20.dp)
-                            )
+                if (featuredPicks.isNotEmpty()) {
+                    item(key = "owly_picks") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 21.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("OWLY PICK", style = MaterialTheme.typography.labelLarge, color = OwlyAccent, letterSpacing = 1.2.sp)
+                                    Text("A few worth your evening", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+                                }
+                                if (featuredPicks.size > 1) {
+                                    Text("${pagerState.currentPage + 1} / ${featuredPicks.size}", style = MaterialTheme.typography.labelMedium, color = OwlyMuted)
+                                }
+                            }
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxWidth().height(370.dp),
+                                contentPadding = PaddingValues(horizontal = 20.dp),
+                                pageSpacing = 12.dp,
+                                key = { page -> featuredPicks.getOrNull(page)?.let { "${it.type}_${it.id}" } ?: page }
+                            ) { page ->
+                                featuredPicks.getOrNull(page)?.let { movie ->
+                                    FeaturedMovieCard(
+                                        movie = movie,
+                                        isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
+                                        onOpen = { openDetails(navController, movie.type, movie.id) },
+                                        onFavorite = { movieViewModel.toggleFavorite(context, movie) }
+                                    )
+                                }
+                            }
+                            if (featuredPicks.size > 1) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    repeat(featuredPicks.size) { index ->
+                                        val selected = pagerState.currentPage == index
+                                        Box(
+                                            Modifier
+                                                .padding(horizontal = 3.dp)
+                                                .size(width = if (selected) 19.dp else 6.dp, height = 6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (selected) OwlyAccent else OwlyLine)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                item(key = "recent_section") {
+                item(key = "fresh_section") {
                     MovieSection(
                         title = "Freshly added",
-                        subtitle = "New stories worth your time",
-                        movies = state.movies.filter { it.id != featuredMovie?.id }.take(14),
+                        subtitle = "New arrivals to add to your list",
+                        movies = distinctMovies.take(16),
                         navController = navController,
                         movieViewModel = movieViewModel
                     )
@@ -245,7 +289,7 @@ fun homescreen(
                     item(key = "top_rated_section") {
                         MovieSection(
                             title = "Top rated",
-                            subtitle = "Loved by movie fans",
+                            subtitle = "Highly rated by IMDb users",
                             movies = topRated,
                             navController = navController,
                             movieViewModel = movieViewModel
@@ -253,32 +297,33 @@ fun homescreen(
                     }
                 }
 
-                item(key = "catalog_heading") {
-                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        Text(
-                            text = "Explore the catalog",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = OwlyInk
-                        )
-                        Text(
-                            text = "A little something for every mood",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OwlyMuted,
-                            modifier = Modifier.padding(top = 3.dp)
+                genreRows.forEach { (genre, movies) ->
+                    item(key = "genre_${genre.id}") {
+                        MovieSection(
+                            title = genre.title,
+                            subtitle = "Explore ${genre.title.lowercase()} stories",
+                            movies = movies,
+                            navController = navController,
+                            movieViewModel = movieViewModel
                         )
                     }
                 }
 
-                val gridRows = state.movies.chunked(2)
+                item(key = "catalog_heading") {
+                    Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Explore all", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
+                        Text("Keep scrolling and see what you find.", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+                    }
+                }
+
+                val gridRows = distinctMovies.chunked(2)
                 itemsIndexed(
                     items = gridRows,
-                    key = { _, row -> "catalog_${row.firstOrNull()?.id ?: 0}" }
+                    key = { _, row -> "catalog_${row.firstOrNull()?.type}_${row.firstOrNull()?.id ?: 0}" }
                 ) { rowIndex, row ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp),
+                        horizontalArrangement = Arrangement.spacedBy(13.dp)
                     ) {
                         row.forEach { movie ->
                             MoviePosterCard(
@@ -299,17 +344,14 @@ fun homescreen(
                 if (state.isLoading) {
                     item(key = "pagination_loading") {
                         Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = OwlyAccent, modifier = Modifier.size(26.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(color = OwlyAccent, modifier = Modifier.size(25.dp), strokeWidth = 2.dp)
                         }
                     }
                 }
-                state.error?.let { errorMessage ->
+                state.error?.let { message ->
                     item(key = "pagination_error") {
-                        TextButton(
-                            onClick = movieViewModel::loadNextItems,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Couldn't load more titles · Tap to retry", color = OwlyAccent)
+                        TextButton(onClick = movieViewModel::loadNextItems, modifier = Modifier.fillMaxWidth()) {
+                            Text("Couldn't load more · Tap to retry", color = OwlyAccent)
                         }
                     }
                 }
@@ -318,81 +360,44 @@ fun homescreen(
     }
 
     if (showFilters) {
-        ModalBottomSheet(
-            onDismissRequest = { showFilters = false },
-            sheetState = sheetState,
-            containerColor = OwlySurface
-        ) {
+        ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState, containerColor = OwlySurface) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 30.dp),
+                verticalArrangement = Arrangement.spacedBy(17.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Tune your feed", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
-                        Text("Choose a type, genre or sorting order", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+                        Text("Choose the kind of story you want", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
                     }
                     TextButton(onClick = {
                         pendingFilterType = FilterType.DEFAULT
                         pendingGenreId = 0
                     }) { Text("Reset", color = OwlyAccent) }
                 }
-
                 Text("Sort by", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = pendingFilterType == FilterType.DEFAULT,
-                        onClick = { pendingFilterType = FilterType.DEFAULT },
-                        label = { Text("Recently added") },
-                        colors = owlyFilterChipColors()
-                    )
-                    FilterChip(
-                        selected = pendingFilterType == FilterType.BY_IMDB,
-                        onClick = { pendingFilterType = FilterType.BY_IMDB },
-                        label = { Text("IMDb rating") },
-                        colors = owlyFilterChipColors()
-                    )
-                    FilterChip(
-                        selected = pendingFilterType == FilterType.BY_YEAR,
-                        onClick = { pendingFilterType = FilterType.BY_YEAR },
-                        label = { Text("Release year") },
-                        colors = owlyFilterChipColors()
-                    )
+                    FilterChip(pendingFilterType == FilterType.DEFAULT, { pendingFilterType = FilterType.DEFAULT }, label = { Text("Recently added") }, colors = owlyFilterChipColors())
+                    FilterChip(pendingFilterType == FilterType.BY_IMDB, { pendingFilterType = FilterType.BY_IMDB }, label = { Text("IMDb rating") }, colors = owlyFilterChipColors())
+                    FilterChip(pendingFilterType == FilterType.BY_YEAR, { pendingFilterType = FilterType.BY_YEAR }, label = { Text("Release year") }, colors = owlyFilterChipColors())
                 }
-
                 Text("Genres", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = pendingGenreId == 0,
-                        onClick = { pendingGenreId = 0 },
-                        label = { Text("All genres") },
-                        colors = owlyFilterChipColors()
-                    )
+                    FilterChip(pendingGenreId == 0, { pendingGenreId = 0 }, label = { Text("All genres") }, colors = owlyFilterChipColors())
                     state.genres.forEach { genre ->
-                        FilterChip(
-                            selected = pendingGenreId == genre.id,
-                            onClick = { pendingGenreId = genre.id },
-                            label = { Text(genre.title) },
-                            colors = owlyFilterChipColors()
-                        )
+                        FilterChip(pendingGenreId == genre.id, { pendingGenreId = genre.id }, label = { Text(genre.title) }, colors = owlyFilterChipColors())
                     }
                 }
                 Button(
                     onClick = {
-                        movieViewModel.onCatalogFiltersChanged(
-                            filterType = pendingFilterType,
-                            genreId = pendingGenreId
-                        )
+                        movieViewModel.onCatalogFiltersChanged(pendingFilterType, pendingGenreId)
                         showFilters = false
                     },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = OwlyInk)
+                    shape = RoundedCornerShape(15.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent, contentColor = MaterialTheme.colorScheme.onPrimary)
                 ) {
-                    Text("Show results", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Show results", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -403,92 +408,57 @@ fun homescreen(
 private fun HomeHeader(
     onSearch: () -> Unit,
     onWatchlist: () -> Unit,
-    isDarkTheme: Boolean = false,
-    onToggleTheme: () -> Unit = {}
+    isDarkTheme: Boolean,
+    onToggleTheme: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(OwlyBackground)
-            .padding(start = 22.dp, end = 14.dp, top = 13.dp, bottom = 12.dp),
+        modifier = Modifier.fillMaxWidth().background(OwlyBackground).padding(start = 19.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("owly", style = MaterialTheme.typography.headlineLarge, color = OwlyInk, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.width(5.dp))
-                Text("MOVIE", style = MaterialTheme.typography.labelSmall, color = OwlyAccent, fontWeight = FontWeight.Bold)
-            }
+        AsyncImage(
+            model = R.drawable.owly_logo,
+            contentDescription = "Owly Movie logo",
+            modifier = Modifier.size(46.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit
+        )
+        Column(modifier = Modifier.weight(1f).padding(start = 9.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text("OWLY MOVIE", style = MaterialTheme.typography.titleLarge, color = OwlyInk, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp)
             Text("Find your next favourite", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
         }
-        HeaderAction(icon = Icons.Filled.Search, description = "Search", onClick = onSearch)
-        HeaderAction(
-            icon = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-            description = if (isDarkTheme) "Switch to light theme" else "Switch to dark theme",
-            onClick = onToggleTheme
-        )
-        HeaderAction(icon = Icons.Filled.FavoriteBorder, description = "Watchlist", onClick = onWatchlist)
+        HeaderAction(FeatherIcons.Search, "Search", onSearch)
+        HeaderAction(if (isDarkTheme) FeatherIcons.Sun else FeatherIcons.Moon, "Switch theme", onToggleTheme)
+        HeaderAction(FeatherIcons.Heart, "My list", onWatchlist)
     }
 }
 
 @Composable
 private fun HeaderAction(icon: ImageVector, description: String, onClick: () -> Unit) {
     IconButton(onClick = onClick) {
-        Icon(icon, contentDescription = description, tint = OwlyInk)
+        Icon(icon, contentDescription = description, tint = OwlyInk, modifier = Modifier.size(22.dp))
     }
 }
 
 @Composable
-private fun ContentTypeSwitcher(
-    selected: ContentType,
-    onSelect: (ContentType) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(modifier = modifier.fillMaxWidth(), color = OwlySurface, shape = RoundedCornerShape(17.dp), shadowElevation = 1.dp) {
+private fun ContentTypeSwitcher(selected: ContentType, onSelect: (ContentType) -> Unit, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier.fillMaxWidth(), color = OwlySurface, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, OwlyLine.copy(alpha = 0.65f))) {
         Row(modifier = Modifier.padding(5.dp)) {
-            ContentTypeOption(
-                text = "Movies",
-                icon = { Icon(Icons.Filled.Movie, contentDescription = null, modifier = Modifier.size(17.dp)) },
-                selected = selected == ContentType.MOVIES,
-                onClick = { onSelect(ContentType.MOVIES) },
-                modifier = Modifier.weight(1f)
-            )
-            ContentTypeOption(
-                text = "TV Series",
-                icon = { Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(17.dp)) },
-                selected = selected == ContentType.SERIES,
-                onClick = { onSelect(ContentType.SERIES) },
-                modifier = Modifier.weight(1f)
-            )
+            ContentTypeOption("Movies", FeatherIcons.Film, selected == ContentType.MOVIES, { onSelect(ContentType.MOVIES) }, Modifier.weight(1f))
+            ContentTypeOption("TV Series", FeatherIcons.Tv, selected == ContentType.SERIES, { onSelect(ContentType.SERIES) }, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun ContentTypeOption(
-    text: String,
-    icon: @Composable () -> Unit,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val background by animateColorAsState(if (selected) OwlyInk else Color.Transparent, label = "contentTypeBackground")
-    val foreground by animateColorAsState(if (selected) Color.White else OwlyMuted, label = "contentTypeForeground")
+private fun ContentTypeOption(text: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val background by animateColorAsState(if (selected) OwlyAccent else Color.Transparent, label = "content-type-background")
+    val foreground by animateColorAsState(if (selected) MaterialTheme.colorScheme.onPrimary else OwlyMuted, label = "content-type-foreground")
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
-            .background(background)
-            .clickable(onClick = onClick)
-            .padding(vertical = 11.dp),
+        modifier = modifier.clip(RoundedCornerShape(14.dp)).background(background).clickable(onClick = onClick).padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(19.dp), contentAlignment = Alignment.Center) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.material3.LocalContentColor provides foreground
-            ) { icon() }
-        }
-        Spacer(Modifier.width(7.dp))
+        Icon(icon, contentDescription = null, tint = foreground, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
         Text(text, color = foreground, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -498,87 +468,66 @@ private fun FeaturedMovieCard(
     movie: Movie,
     isFavorite: Boolean,
     onOpen: () -> Unit,
-    onFavorite: () -> Unit,
-    modifier: Modifier = Modifier
+    onFavorite: () -> Unit
 ) {
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(360.dp)
-            .clickable(onClick = onOpen),
-        shape = RoundedCornerShape(27.dp),
-        colors = CardDefaults.cardColors(containerColor = OwlyDark),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+        modifier = Modifier.fillMaxSize().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(25.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF11151D)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Box(Modifier.fillMaxSize()) {
             AsyncImage(
                 model = movie.cover.ifEmpty { movie.image },
                 contentDescription = movie.title,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop
             )
             Box(
-                modifier = Modifier.fillMaxSize().background(
+                Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.08f),
-                        0.42f to Color.Black.copy(alpha = 0.16f),
-                        1f to Color.Black.copy(alpha = 0.88f)
+                        0f to Color.Black.copy(alpha = 0.12f),
+                        0.36f to Color.Black.copy(alpha = 0.08f),
+                        1f to Color.Black.copy(alpha = 0.90f)
                     )
                 )
             )
             Surface(
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.align(Alignment.TopStart).padding(15.dp),
+                color = OwlyAccent,
                 shape = RoundedCornerShape(9.dp)
             ) {
-                Text("OWLY PICK", color = OwlyInk, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                Text("OWLY PICK", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
             }
             IconButton(
                 onClick = onFavorite,
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.32f))
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.40f))
             ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remove from watchlist" else "Add to watchlist",
-                    tint = if (isFavorite) OwlyAccent else Color.White
-                )
+                Icon(FeatherIcons.Heart, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White)
             }
             Column(
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 21.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 19.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(if (movie.type == "serie") "SERIES" else "FEATURED MOVIE", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text(if (movie.type == "serie") "SERIES" else "FEATURED FILM", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     if (movie.imdb > 0.0) {
-                        Text("·", color = Color.White.copy(alpha = 0.72f))
-                        Icon(Icons.Filled.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(14.dp))
+                        Icon(FeatherIcons.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(13.dp))
                         Text(String.format("%.1f", movie.imdb), color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
                     if (movie.year > 0) Text("· ${movie.year}", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelMedium)
                 }
-                Text(
-                    text = movie.title,
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = movie.description.ifBlank { "A story waiting to be discovered." },
-                    color = Color.White.copy(alpha = 0.82f),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(movie.title, color = Color.White, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(movie.description.ifBlank { "A story worth discovering." }, color = Color.White.copy(alpha = 0.84f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Button(
                     onClick = onOpen,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = OwlyInk),
-                    shape = RoundedCornerShape(13.dp),
-                    contentPadding = PaddingValues(horizontal = 17.dp, vertical = 9.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF202226)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Explore title", fontWeight = FontWeight.Bold)
+                    Icon(FeatherIcons.Play, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("View title", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -591,119 +540,63 @@ private fun MovieSection(
     subtitle: String,
     movies: List<Movie>,
     navController: NavController,
-    movieViewModel: MovieViewModel,
+    movieViewModel: MovieViewModel
 ) {
     if (movies.isEmpty()) return
     val context = LocalContext.current
-
-    AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 12 }) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                Text(title, style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(movies, key = { "${it.type}_${it.id}_$title" }) { movie ->
-                    MoviePosterCard(
-                        movie = movie,
-                        isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
-                        onOpen = { openDetails(navController, movie.type, movie.id) },
-                        onFavorite = { movieViewModel.toggleFavorite(context, movie) },
-                        modifier = Modifier.width(144.dp)
-                    )
-                }
+    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(movies, key = { "${title}_${it.type}_${it.id}" }) { movie ->
+                MoviePosterCard(
+                    movie = movie,
+                    isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
+                    onOpen = { openDetails(navController, movie.type, movie.id) },
+                    onFavorite = { movieViewModel.toggleFavorite(context, movie) },
+                    modifier = Modifier.width(145.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun MoviePosterCard(
-    movie: Movie,
-    isFavorite: Boolean,
-    onOpen: () -> Unit,
-    onFavorite: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+private fun MoviePosterCard(movie: Movie, isFavorite: Boolean, onOpen: () -> Unit, onFavorite: () -> Unit, modifier: Modifier = Modifier) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val cardScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.975f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "posterPressScale"
-    )
-
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.975f else 1f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow), label = "poster-scale")
     Column(
-        modifier = modifier
-            .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onOpen
-            )
+        modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }.clickable(interactionSource = interactionSource, indication = null, onClick = onOpen)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(205.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .background(OwlyLine)
-        ) {
-            AsyncImage(
-                model = movie.image.ifEmpty { movie.cover },
-                contentDescription = movie.title,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-            Surface(
-                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp),
-                color = Color.Black.copy(alpha = 0.42f),
-                shape = CircleShape
+        Box(Modifier.fillMaxWidth().height(205.dp).clip(RoundedCornerShape(16.dp)).background(OwlySurfaceSoft)) {
+            AsyncImage(model = movie.image.ifEmpty { movie.cover }, contentDescription = movie.title, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            IconButton(
+                onClick = onFavorite,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f))
             ) {
-                IconButton(onClick = onFavorite, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = if (isFavorite) "Remove from watchlist" else "Add to watchlist",
-                        tint = if (isFavorite) OwlyAccent else Color.White,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
+                Icon(FeatherIcons.Heart, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White, modifier = Modifier.size(17.dp))
             }
             if (movie.type == "serie") {
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-                    color = Color.Black.copy(alpha = 0.56f),
-                    shape = RoundedCornerShape(7.dp)
-                ) {
+                Surface(modifier = Modifier.align(Alignment.BottomStart).padding(7.dp), color = Color.Black.copy(alpha = 0.60f), shape = RoundedCornerShape(7.dp)) {
                     Text("SERIES", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
                 }
             }
         }
-        Text(
-            movie.title,
-            style = MaterialTheme.typography.titleSmall,
-            color = OwlyInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 9.dp, start = 2.dp, end = 2.dp)
-        )
-        Row(
-            modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Text(movie.title, style = MaterialTheme.typography.titleSmall, color = OwlyInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp))
+        Row(modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (movie.imdb > 0.0) {
-                Icon(Icons.Filled.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(13.dp))
+                Icon(FeatherIcons.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(3.dp))
                 Text(String.format("%.1f", movie.imdb), style = MaterialTheme.typography.labelSmall, color = OwlyMuted)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(7.dp))
             }
             if (movie.year > 0) Text(movie.year.toString(), style = MaterialTheme.typography.labelSmall, color = OwlyMuted)
-            if (movie.duration != null) {
+            movie.duration?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.width(7.dp))
-                Text(movie.duration, style = MaterialTheme.typography.labelSmall, color = OwlyMuted, maxLines = 1)
+                Text(it, style = MaterialTheme.typography.labelSmall, color = OwlyMuted, maxLines = 1)
             }
         }
     }
@@ -712,19 +605,17 @@ private fun MoviePosterCard(
 @Composable
 private fun EmptyCatalog(title: String, description: String, actionLabel: String, onAction: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 50.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(11.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(color = OwlyAccentSoft, shape = CircleShape, modifier = Modifier.size(68.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Movie, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(30.dp))
-            }
+            Box(contentAlignment = Alignment.Center) { Icon(FeatherIcons.Film, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(29.dp)) }
         }
         Text(title, style = MaterialTheme.typography.titleLarge, color = OwlyInk)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = OwlyMuted)
-        Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = OwlyInk), shape = RoundedCornerShape(13.dp)) {
-            Text(actionLabel, color = Color.White)
+        Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent, contentColor = MaterialTheme.colorScheme.onPrimary), shape = RoundedCornerShape(13.dp)) {
+            Text(actionLabel, color = MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -742,11 +633,7 @@ fun ItemUi(movie: Movie, navController: NavController, movieViewModel: MovieView
 }
 
 @Composable
-fun HomeTopBar(
-    navController: NavController,
-    isDarkTheme: Boolean = false,
-    onToggleTheme: () -> Unit = {}
-) {
+fun HomeTopBar(navController: NavController, isDarkTheme: Boolean = false, onToggleTheme: () -> Unit = {}) {
     HomeHeader(
         onSearch = { navController.navigate("Search screen") },
         onWatchlist = { navController.navigate("Favorites screen") },
@@ -756,12 +643,12 @@ fun HomeTopBar(
 }
 
 @Composable
-fun owlyFilterChipColors() = FilterChipDefaults.filterChipColors(
-    selectedContainerColor = OwlyInk,
-    selectedLabelColor = Color.White,
+private fun owlyFilterChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = OwlyAccent,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
     containerColor = OwlySurfaceSoft,
     labelColor = OwlyMuted,
-    selectedLeadingIconColor = Color.White
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
 )
 
 fun openDetails(navController: NavController, type: String, id: Int) {

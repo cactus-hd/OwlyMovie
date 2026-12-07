@@ -5,6 +5,7 @@ import com.amir.movieapp.models.Genre
 import com.amir.movieapp.models.Poster
 import com.amir.movieapp.models.SearchResult
 import com.amir.movieapp.models.Source
+import com.amir.movieapp.models.isAllowedCatalogueItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,7 +45,8 @@ class SearchRepository : BaseRepository() {
         for (i in 0 until postersArray.length()) {
             try {
                 val posterObj = postersArray.getJSONObject(i)
-                posters.add(parsePoster(posterObj))
+                val poster = parsePoster(posterObj)
+                if (poster.isAllowedCatalogueItem()) posters.add(poster)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {

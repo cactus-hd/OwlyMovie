@@ -60,11 +60,8 @@ fun SplashScreen(navController: NavHostController) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.owly_logo),
-            contentDescription = "Owly Movie logo",
-            modifier = Modifier.size(156.dp)
-        )
+        LoaderAnimation(modifier = Modifier.size(310.dp), anim = R.raw.glowing)
+
         Spacer(Modifier.height(18.dp))
         Text(
             text = "owly movie",

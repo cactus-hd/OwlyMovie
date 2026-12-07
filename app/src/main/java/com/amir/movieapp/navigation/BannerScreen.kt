@@ -92,10 +92,10 @@ fun bannerscreen(navController: NavController) {
                 }
             },
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OwlyInk),
+            colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent, contentColor = MaterialTheme.colorScheme.onPrimary),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Text("Start exploring", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text("Start exploring", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.titleMedium)
         }
     }
 }

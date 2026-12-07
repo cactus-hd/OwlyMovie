@@ -1,5 +1,6 @@
 package com.amir.movieapp.navigation
 
+import compose.icons.feather.FeatherIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -31,12 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterAlt
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,6 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -120,7 +116,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { navController.popBackStack() }, modifier = Modifier.size(42.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = OwlyInk)
+                    Icon(FeatherIcons.ArrowLeft, contentDescription = "Back", tint = OwlyInk)
                 }
                 Column(modifier = Modifier.weight(1f).padding(start = 7.dp)) {
                     Text("Discover", style = MaterialTheme.typography.headlineMedium, color = OwlyInk)
@@ -134,11 +130,11 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 placeholder = { Text("Search titles, people, genres...", color = OwlyMuted) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OwlyMuted) },
+                leadingIcon = { Icon(FeatherIcons.Search, contentDescription = null, tint = OwlyMuted) },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
                         IconButton(onClick = { movieViewModel.onSearchQueryChanged("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = OwlyMuted)
+                            Icon(FeatherIcons.X, contentDescription = "Clear search", tint = OwlyMuted)
                         }
                     }
                 },
@@ -147,7 +143,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 shape = RoundedCornerShape(17.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = OwlyAccent,
-                    unfocusedBorderColor = Color(0xFFE1E4E8),
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                     focusedContainerColor = OwlySurface,
                     unfocusedContainerColor = OwlySurface,
                     focusedTextColor = OwlyInk,
@@ -176,7 +172,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Icon(Icons.Filled.FilterAlt, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(17.dp))
+                        Icon(FeatherIcons.Filter, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(17.dp))
                         Text(if (activeFilterCount > 0) "Filters ($activeFilterCount)" else "Filters", style = MaterialTheme.typography.labelLarge, color = OwlyInk)
                     }
                 }
@@ -199,7 +195,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                         ) {
                             Surface(color = OwlyAccentSoft, shape = CircleShape, modifier = Modifier.size(72.dp)) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Search, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(32.dp))
+                                    Icon(FeatherIcons.Search, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(32.dp))
                                 }
                             }
                             Text("What are you in the mood for?", style = MaterialTheme.typography.titleLarge, color = OwlyInk)
@@ -278,7 +274,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                             selected = selectedType == type,
                             onClick = { selectedType = type },
                             label = { Text(type) },
-                            colors = owlyFilterChipColors()
+                            colors = searchFilterChipColors()
                         )
                     }
                 }
@@ -288,14 +284,14 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                         selected = selectedGenreId == 0,
                         onClick = { selectedGenreId = 0 },
                         label = { Text("All genres") },
-                        colors = owlyFilterChipColors()
+                        colors = searchFilterChipColors()
                     )
                     state.genres.forEach { genre ->
                         FilterChip(
                             selected = selectedGenreId == genre.id,
                             onClick = { selectedGenreId = genre.id },
                             label = { Text(genre.title) },
-                            colors = owlyFilterChipColors()
+                            colors = searchFilterChipColors()
                         )
                     }
                 }
@@ -303,9 +299,9 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                     onClick = { showFilters = false },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = OwlyInk)
+                    colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent, contentColor = MaterialTheme.colorScheme.onPrimary)
                 ) {
-                    Text("Show ${filteredResults.size} results", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Show ${filteredResults.size} results", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -367,7 +363,7 @@ private fun SearchPosterCard(poster: Poster, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (poster.imdb > 0.0) {
-                Icon(Icons.Filled.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(13.dp))
+                Icon(FeatherIcons.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(String.format("%.1f", poster.imdb), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))
@@ -388,3 +384,13 @@ private fun AnimatedSearchResults(content: @Composable () -> Unit) {
         content()
     }
 }
+
+
+@Composable
+private fun searchFilterChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = OwlyAccent,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    containerColor = OwlySurfaceSoft,
+    labelColor = OwlyMuted,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+)

@@ -133,3 +133,14 @@ data class Poster(
 data class SearchResult(
     val posters: List<Poster> = emptyList()
 )
+
+
+/**
+ * CCloud sometimes injects promotional/announcement entries with a fake 10/10 IMDb score.
+ * Real catalogue titles are kept below 10.0; unknown scores (0.0) remain valid.
+ */
+fun isAllowedImdbScore(score: Double): Boolean = score.isFinite() && score < 10.0
+
+fun Movie.isAllowedCatalogueItem(): Boolean = isAllowedImdbScore(imdb)
+fun Series.isAllowedCatalogueItem(): Boolean = isAllowedImdbScore(imdb)
+fun Poster.isAllowedCatalogueItem(): Boolean = isAllowedImdbScore(imdb)
