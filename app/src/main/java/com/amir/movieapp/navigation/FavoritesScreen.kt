@@ -1,6 +1,9 @@
 package com.amir.movieapp.navigation
 
-import compose.icons.feather.FeatherIcons
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,7 +56,7 @@ fun FavoritesScreen(navController: NavController, movieViewModel: MovieViewModel
                 },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(FeatherIcons.ArrowLeft, contentDescription = "Back", tint = OwlyInk)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = OwlyInk)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = OwlyBackground)
@@ -66,7 +69,7 @@ fun FavoritesScreen(navController: NavController, movieViewModel: MovieViewModel
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(FeatherIcons.Heart, contentDescription = null, tint = OwlyAccent, modifier = Modifier.padding(bottom = 12.dp).size(52.dp))
+                    Icon(Icons.Rounded.Favorite, contentDescription = null, tint = OwlyAccent, modifier = Modifier.padding(bottom = 12.dp).size(52.dp))
                     Text("Your list is waiting", style = MaterialTheme.typography.titleLarge, color = OwlyInk)
                     Text(
                         "Save films and series you want to come back to. They will show up here.",

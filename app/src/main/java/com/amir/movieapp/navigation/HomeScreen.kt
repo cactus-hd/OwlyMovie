@@ -1,5 +1,9 @@
 package com.amir.movieapp.navigation
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -86,7 +90,6 @@ import com.amir.movieapp.ui.theme.OwlyRating
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
-import compose.icons.feather.FeatherIcons
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -144,6 +147,7 @@ fun homescreen(
         topBar = {
             HomeHeader(
                 onSearch = { navController.navigate("Search screen") },
+                onDownloads = { navController.navigate("Downloads screen") },
                 onWatchlist = { navController.navigate("Favorites screen") },
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme
@@ -199,7 +203,7 @@ fun homescreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(FeatherIcons.Filter, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.FilterList, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(16.dp))
                             Text("Filter", color = OwlyInk, style = MaterialTheme.typography.labelLarge)
                         }
                     }
@@ -407,6 +411,7 @@ fun homescreen(
 @Composable
 private fun HomeHeader(
     onSearch: () -> Unit,
+    onDownloads: () -> Unit,
     onWatchlist: () -> Unit,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit
@@ -425,9 +430,10 @@ private fun HomeHeader(
             Text("OWLY MOVIE", style = MaterialTheme.typography.titleLarge, color = OwlyInk, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp)
             Text("Find your next favourite", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
         }
-        HeaderAction(FeatherIcons.Search, "Search", onSearch)
-        HeaderAction(if (isDarkTheme) FeatherIcons.Sun else FeatherIcons.Moon, "Switch theme", onToggleTheme)
-        HeaderAction(FeatherIcons.Heart, "My list", onWatchlist)
+        HeaderAction(Icons.Rounded.Search, "Search", onSearch)
+        HeaderAction(if (isDarkTheme) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay, "Switch theme", onToggleTheme)
+        HeaderAction(Icons.Rounded.Download, "Downloads", onDownloads)
+        HeaderAction(Icons.Rounded.Favorite, "My list", onWatchlist)
     }
 }
 
@@ -442,8 +448,8 @@ private fun HeaderAction(icon: ImageVector, description: String, onClick: () -> 
 private fun ContentTypeSwitcher(selected: ContentType, onSelect: (ContentType) -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier = modifier.fillMaxWidth(), color = OwlySurface, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, OwlyLine.copy(alpha = 0.65f))) {
         Row(modifier = Modifier.padding(5.dp)) {
-            ContentTypeOption("Movies", FeatherIcons.Film, selected == ContentType.MOVIES, { onSelect(ContentType.MOVIES) }, Modifier.weight(1f))
-            ContentTypeOption("TV Series", FeatherIcons.Tv, selected == ContentType.SERIES, { onSelect(ContentType.SERIES) }, Modifier.weight(1f))
+            ContentTypeOption("Movies", Icons.Rounded.Movie, selected == ContentType.MOVIES, { onSelect(ContentType.MOVIES) }, Modifier.weight(1f))
+            ContentTypeOption("TV Series", Icons.Rounded.Tv, selected == ContentType.SERIES, { onSelect(ContentType.SERIES) }, Modifier.weight(1f))
         }
     }
 }
@@ -503,7 +509,7 @@ private fun FeaturedMovieCard(
                 onClick = onFavorite,
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.40f))
             ) {
-                Icon(FeatherIcons.Heart, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White)
+                Icon(Icons.Rounded.Favorite, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White)
             }
             Column(
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 19.dp, vertical = 18.dp),
@@ -512,7 +518,7 @@ private fun FeaturedMovieCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(if (movie.type == "serie") "SERIES" else "FEATURED FILM", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     if (movie.imdb > 0.0) {
-                        Icon(FeatherIcons.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Rounded.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(13.dp))
                         Text(String.format("%.1f", movie.imdb), color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
                     if (movie.year > 0) Text("· ${movie.year}", color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelMedium)
@@ -525,7 +531,7 @@ private fun FeaturedMovieCard(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
                 ) {
-                    Icon(FeatherIcons.Play, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(7.dp))
                     Text("View title", fontWeight = FontWeight.SemiBold)
                 }
@@ -577,7 +583,7 @@ private fun MoviePosterCard(movie: Movie, isFavorite: Boolean, onOpen: () -> Uni
                 onClick = onFavorite,
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f))
             ) {
-                Icon(FeatherIcons.Heart, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Favorite, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White, modifier = Modifier.size(17.dp))
             }
             if (movie.type == "serie") {
                 Surface(modifier = Modifier.align(Alignment.BottomStart).padding(7.dp), color = Color.Black.copy(alpha = 0.60f), shape = RoundedCornerShape(7.dp)) {
@@ -588,7 +594,7 @@ private fun MoviePosterCard(movie: Movie, isFavorite: Boolean, onOpen: () -> Uni
         Text(movie.title, style = MaterialTheme.typography.titleSmall, color = OwlyInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp))
         Row(modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (movie.imdb > 0.0) {
-                Icon(FeatherIcons.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(12.dp))
+                Icon(Icons.Rounded.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(3.dp))
                 Text(String.format("%.1f", movie.imdb), style = MaterialTheme.typography.labelSmall, color = OwlyMuted)
                 Spacer(Modifier.width(7.dp))
@@ -610,7 +616,7 @@ private fun EmptyCatalog(title: String, description: String, actionLabel: String
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(color = OwlyAccentSoft, shape = CircleShape, modifier = Modifier.size(68.dp)) {
-            Box(contentAlignment = Alignment.Center) { Icon(FeatherIcons.Film, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(29.dp)) }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Movie, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(29.dp)) }
         }
         Text(title, style = MaterialTheme.typography.titleLarge, color = OwlyInk)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = OwlyMuted)
@@ -636,6 +642,7 @@ fun ItemUi(movie: Movie, navController: NavController, movieViewModel: MovieView
 fun HomeTopBar(navController: NavController, isDarkTheme: Boolean = false, onToggleTheme: () -> Unit = {}) {
     HomeHeader(
         onSearch = { navController.navigate("Search screen") },
+        onDownloads = { navController.navigate("Downloads screen") },
         onWatchlist = { navController.navigate("Favorites screen") },
         isDarkTheme = isDarkTheme,
         onToggleTheme = onToggleTheme

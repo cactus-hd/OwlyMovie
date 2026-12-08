@@ -14,10 +14,11 @@
 - Search, genre filters, IMDb sorting, and a local watchlist
 - Redesigned title details with compact facts, overview, and season/episode browsing
 - Media3 playback with available source-quality switching, playback speed, seeking, mute, and landscape mode
+- In-app offline downloads for supported progressive MP4, HLS, and DASH sources, with quality selection, progress, notifications, pause/resume, retry, removal, and offline playback
 - Enable or disable embedded subtitle tracks when the selected stream provides them
 - Light and dark themes with theme-aware colors
 - Custom Owly launcher, splash, and in-app branding
-- Lightweight outline icons from Feather Icons for Compose
+- Material Icons Extended (rounded style)
 - Promotional catalogue entries with an IMDb score of 10/10 are filtered out across catalogue, search, and saved items
 
 ## Tech stack
@@ -29,7 +30,6 @@
 - OkHttp, Retrofit, and Gson
 - AndroidX Media3 ExoPlayer, HLS, and DASH
 - Lottie Compose
-- [Compose Icons — Feather](https://github.com/ardasoyturk/compose-icons)
 
 ## Requirements
 
@@ -43,10 +43,10 @@
 3. Sync Gradle.
 4. Run the `app` configuration on a device or emulator.
 
-Playback depends on the media sources returned by the upstream CCloud service. Quality options are limited to sources supplied for each title; subtitle controls apply to embedded tracks exposed by the stream.
+Playback and downloads depend on the media sources returned by the upstream CCloud service. Download quality choices are limited to source URLs supplied for each title. Clear, non-DRM progressive, HLS, and DASH streams are supported by Media3; DRM-protected sources or sources requiring undisclosed authentication headers may not be downloadable. Offline media is stored in the app-private files area and is removed when the app is uninstalled. Subtitle controls apply to embedded tracks exposed by the stream.
 
 ## Credits
 
-Owly Movie builds on the open-source [CCloud](https://github.com/code3-dev/CCloud) project. Thank you to its authors and contributors for the streaming foundation. The app also uses the Feather icon pack from [Compose Icons](https://github.com/ardasoyturk/compose-icons).
+Owly Movie builds on the open-source [CCloud](https://github.com/code3-dev/CCloud) project. Thank you to its authors and contributors for the streaming foundation. The interface uses Google Material Icons Extended with the rounded icon style.
 
 See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for third-party license details.

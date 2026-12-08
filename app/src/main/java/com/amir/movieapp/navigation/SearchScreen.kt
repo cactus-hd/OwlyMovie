@@ -1,6 +1,9 @@
 package com.amir.movieapp.navigation
 
-import compose.icons.feather.FeatherIcons
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -116,7 +119,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { navController.popBackStack() }, modifier = Modifier.size(42.dp)) {
-                    Icon(FeatherIcons.ArrowLeft, contentDescription = "Back", tint = OwlyInk)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = OwlyInk)
                 }
                 Column(modifier = Modifier.weight(1f).padding(start = 7.dp)) {
                     Text("Discover", style = MaterialTheme.typography.headlineMedium, color = OwlyInk)
@@ -130,11 +133,11 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 placeholder = { Text("Search titles, people, genres...", color = OwlyMuted) },
-                leadingIcon = { Icon(FeatherIcons.Search, contentDescription = null, tint = OwlyMuted) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = OwlyMuted) },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
                         IconButton(onClick = { movieViewModel.onSearchQueryChanged("") }) {
-                            Icon(FeatherIcons.X, contentDescription = "Clear search", tint = OwlyMuted)
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = OwlyMuted)
                         }
                     }
                 },
@@ -172,7 +175,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Icon(FeatherIcons.Filter, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.FilterList, contentDescription = null, tint = OwlyInk, modifier = Modifier.size(17.dp))
                         Text(if (activeFilterCount > 0) "Filters ($activeFilterCount)" else "Filters", style = MaterialTheme.typography.labelLarge, color = OwlyInk)
                     }
                 }
@@ -195,7 +198,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                         ) {
                             Surface(color = OwlyAccentSoft, shape = CircleShape, modifier = Modifier.size(72.dp)) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(FeatherIcons.Search, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(32.dp))
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(32.dp))
                                 }
                             }
                             Text("What are you in the mood for?", style = MaterialTheme.typography.titleLarge, color = OwlyInk)
@@ -363,7 +366,7 @@ private fun SearchPosterCard(poster: Poster, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (poster.imdb > 0.0) {
-                Icon(FeatherIcons.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(13.dp))
+                Icon(Icons.Rounded.Star, contentDescription = "IMDb rating", tint = OwlyRating, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(String.format("%.1f", poster.imdb), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(8.dp))

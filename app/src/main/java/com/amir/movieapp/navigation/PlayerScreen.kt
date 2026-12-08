@@ -76,6 +76,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.SeekParameters
@@ -93,11 +94,16 @@ import com.airbnb.lottie.compose.animateLottieCompositionAsState
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.amir.movieapp.R
 import com.amir.movieapp.models.Source
+import com.amir.movieapp.downloads.OwlyDownloadManager
 import com.amir.movieapp.ui.theme.OwlyAccent
 import com.amir.movieapp.ui.theme.OwlyInk
 import com.amir.movieapp.ui.theme.OwlyMuted
 import com.amir.movieapp.ui.theme.OwlySurface
-import compose.icons.feather.FeatherIcons
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.*
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 
@@ -111,7 +117,8 @@ fun PlayerScreen(
     encodedTitle: String,
     encodedUrl: String,
     availableSourcesJson: String,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    isOfflinePlayback: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
@@ -165,7 +172,7 @@ fun PlayerScreen(
     var resumePosition by remember { mutableLongStateOf(0L) }
     var hasSubtitleTracks by remember { mutableStateOf(false) }
 
-    val exoPlayer = remember(context) {
+    val exoPlayer = remember(context, isOfflinePlayback) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15_000, // keep a smaller steady-state buffer to limit memory use
@@ -175,6 +182,11 @@ fun PlayerScreen(
             )
             .build()
         ExoPlayer.Builder(context)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    OwlyDownloadManager.playbackDataSourceFactory(context, isOfflinePlayback)
+                )
+            )
             .setLoadControl(loadControl)
             .build()
             .apply {
@@ -297,7 +309,15 @@ fun PlayerScreen(
             isPlaying = false
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
-            exoPlayer.setMediaItem(MediaItem.fromUri(mediaUri), resumePosition)
+            val mediaItem = MediaItem.Builder()
+                .setUri(mediaUri)
+                .apply {
+                    OwlyDownloadManager.inferMimeType(sourceUrl, activeSource?.type.orEmpty())?.let {
+                        setMimeType(it)
+                    }
+                }
+                .build()
+            exoPlayer.setMediaItem(mediaItem, resumePosition)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
             exoPlayer.setPlaybackParameters(PlaybackParameters(playbackSpeed))
@@ -412,7 +432,7 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PlayerRoundButton(onClick = { navController.popBackStack() }, description = "Back") {
-                        Icon(FeatherIcons.ArrowLeft, contentDescription = null, tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Color.White)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -428,7 +448,7 @@ fun PlayerScreen(
                         )
                     }
                     PlayerRoundButton(onClick = { showSettings = true }, description = "Playback settings") {
-                        Icon(FeatherIcons.Settings, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Rounded.Settings, contentDescription = null, tint = Color.White)
                     }
                 }
 
@@ -439,12 +459,12 @@ fun PlayerScreen(
                 ) {
                     PlayerControlButton(
                         onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
-                        icon = { tint -> Icon(FeatherIcons.Rewind, contentDescription = "Rewind 10 seconds", tint = tint, modifier = Modifier.size(30.dp)) },
+                        icon = { tint -> Icon(Icons.Rounded.FastRewind, contentDescription = "Rewind 10 seconds", tint = tint, modifier = Modifier.size(30.dp)) },
                         size = 56.dp
                     )
                     PlayerControlButton(
                         onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
-                        icon = { tint -> Icon(if (isPlaying) FeatherIcons.Pause else FeatherIcons.Play, contentDescription = if (isPlaying) "Pause" else "Play", tint = tint, modifier = Modifier.size(39.dp)) },
+                        icon = { tint -> Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (isPlaying) "Pause" else "Play", tint = tint, modifier = Modifier.size(39.dp)) },
                         size = 78.dp,
                         background = OwlyAccent
                     )
@@ -453,7 +473,7 @@ fun PlayerScreen(
                             val maxDuration = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
                             exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(maxDuration))
                         },
-                        icon = { tint -> Icon(FeatherIcons.FastForward, contentDescription = "Forward 10 seconds", tint = tint, modifier = Modifier.size(30.dp)) },
+                        icon = { tint -> Icon(Icons.Rounded.FastForward, contentDescription = "Forward 10 seconds", tint = tint, modifier = Modifier.size(30.dp)) },
                         size = 56.dp
                     )
                 }
@@ -483,7 +503,7 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f)
                         )
                         PlayerRoundButton(onClick = { isMuted = !isMuted; exoPlayer.volume = if (isMuted) 0f else 1f }, description = if (isMuted) "Unmute" else "Mute") {
-                            Icon(if (isMuted) FeatherIcons.VolumeX else FeatherIcons.Volume2, contentDescription = null, tint = Color.White)
+                            Icon(if (isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, contentDescription = null, tint = Color.White)
                         }
                         Spacer(Modifier.width(3.dp))
                         PlayerRoundButton(
@@ -498,7 +518,7 @@ fun PlayerScreen(
                             },
                             description = if (isFullScreen) "Exit landscape" else "Landscape fullscreen"
                         ) {
-                            Icon(if (isFullScreen) FeatherIcons.Minimize2 else FeatherIcons.Maximize2, contentDescription = null, tint = Color.White)
+                            Icon(if (isFullScreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, contentDescription = null, tint = Color.White)
                         }
                     }
                 }
@@ -546,7 +566,7 @@ fun PlayerScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text("Video quality", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
                         availableSources.forEach { source ->
-                            val selected = source.url == activeSource?.url
+                            val selected = source.url.orEmpty() == activeSource?.url.orEmpty()
                             Surface(
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(13.dp),
@@ -561,10 +581,10 @@ fun PlayerScreen(
                             ) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(source.quality.ifBlank { "Auto" }, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                                        if (source.type.isNotBlank()) Text(source.type.uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                                        Text(source.quality.orEmpty().ifBlank { "Auto" }, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                                        if (source.type.orEmpty().isNotBlank()) Text(source.type.orEmpty().uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                                     }
-                                    if (selected) Icon(FeatherIcons.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                                    if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }

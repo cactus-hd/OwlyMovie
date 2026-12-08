@@ -1,6 +1,5 @@
 package com.amir.movieapp.navigation
 
-import compose.icons.feather.FeatherIcons
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -63,9 +64,10 @@ fun navigation(
     val currentRoute = backStackEntry?.destination?.route
 
     val destinations = listOf(
-        MainDestination("Home screen", "Home", FeatherIcons.Home),
-        MainDestination("Search screen", "Search", FeatherIcons.Search),
-        MainDestination("Favorites screen", "My List", FeatherIcons.Heart)
+        MainDestination("Home screen", "Home", Icons.Rounded.Home),
+        MainDestination("Search screen", "Search", Icons.Rounded.Search),
+        MainDestination("Favorites screen", "My List", Icons.Rounded.Favorite),
+        MainDestination("Downloads screen", "Downloads", Icons.Rounded.Download)
     )
     val showBottomBar = destinations.any { it.route == currentRoute }
     val isPlayerRoute = currentRoute == "Player screen"
@@ -124,6 +126,9 @@ fun navigation(
             composable("Favorites screen") {
                 FavoritesScreen(navController = navController, movieViewModel = movieViewModel)
             }
+            composable("Downloads screen") {
+                DownloadsScreen(navController = navController)
+            }
             composable(
                 route = "Details screen/{type}/{id}",
                 arguments = listOf(
@@ -147,7 +152,8 @@ fun navigation(
                     encodedTitle = sourceEntry?.savedStateHandle?.get<String>("owly_player_title").orEmpty(),
                     encodedUrl = sourceEntry?.savedStateHandle?.get<String>("owly_player_url").orEmpty(),
                     availableSourcesJson = sourceEntry?.savedStateHandle?.get<String>("owly_player_sources").orEmpty(),
-                    isDarkTheme = isDarkTheme
+                    isDarkTheme = isDarkTheme,
+                    isOfflinePlayback = sourceEntry?.savedStateHandle?.get<Boolean>("owly_player_offline") == true
                 )
             }
         }

@@ -1,5 +1,13 @@
 package com.amir.movieapp.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -37,6 +45,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,9 +81,18 @@ import com.amir.movieapp.ui.theme.OwlyRating
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
-import compose.icons.feather.FeatherIcons
+import androidx.compose.material3.OutlinedButton
+import com.amir.movieapp.downloads.OwlyDownloadManager
+import androidx.media3.common.util.UnstableApi
+
+private data class PendingDownloadSelection(
+    val title: String,
+    val source: Source,
+    val posterUrl: String
+)
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun DetailsScreen(
     navController: NavController,
@@ -90,12 +110,12 @@ fun DetailsScreen(
             ?: Movie(id = id, title = "Title unavailable", type = type)
     }
     val isFavorite = movieViewModel.isFavorite(id, type)
-    val movieSources = remember(currentMovie.sources) { currentMovie.sources.filter { it.url.isNotBlank() } }
+    val movieSources = remember(currentMovie.sources) { currentMovie.sources.filter { it.url.orEmpty().isNotBlank() } }
     val firstPlayableEpisode = remember(state.seasons) {
         state.seasons.asSequence().flatMap { it.episodes.asSequence() }
-            .firstOrNull { episode -> episode.sources.any { it.url.isNotBlank() } }
+            .firstOrNull { episode -> episode.sources.any { it.url.orEmpty().isNotBlank() } }
     }
-    val primarySources = if (isSeries) firstPlayableEpisode?.sources.orEmpty().filter { it.url.isNotBlank() } else movieSources
+    val primarySources = if (isSeries) firstPlayableEpisode?.sources.orEmpty().filter { it.url.orEmpty().isNotBlank() } else movieSources
     val primaryPlayTitle = if (isSeries) firstPlayableEpisode?.title ?: currentMovie.title else currentMovie.title
 
     var overviewExpanded by remember(id) { mutableStateOf(false) }
@@ -103,13 +123,64 @@ fun DetailsScreen(
     var pendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var pendingTitle by remember { mutableStateOf("") }
 
+    var showDownloadQualityDialog by remember { mutableStateOf(false) }
+    var downloadPendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
+    var downloadPendingTitle by remember { mutableStateOf("") }
+    var downloadPendingPoster by remember { mutableStateOf("") }
+    var pendingDownloadPermission by remember { mutableStateOf<PendingDownloadSelection?>(null) }
+
+    val startDownloadNow: (PendingDownloadSelection) -> Unit = { selection ->
+        runCatching {
+            OwlyDownloadManager.startDownload(
+                context = context,
+                title = selection.title,
+                source = selection.source,
+                posterUrl = selection.posterUrl
+            )
+        }.onSuccess {
+            android.widget.Toast.makeText(context, "Download added to Owly", android.widget.Toast.LENGTH_SHORT).show()
+        }.onFailure { error ->
+            android.widget.Toast.makeText(
+                context,
+                error.message ?: "Could not start download",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val selection = pendingDownloadPermission
+        pendingDownloadPermission = null
+        if (!granted) {
+            android.widget.Toast.makeText(
+                context,
+                "Notification permission is off. The download can continue, but progress notifications may be hidden.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+        selection?.let(startDownloadNow)
+    }
+
+    fun requestDownload(selection: PendingDownloadSelection) {
+        val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsNotificationPermission) {
+            pendingDownloadPermission = selection
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            startDownloadNow(selection)
+        }
+    }
+
     LaunchedEffect(id, type) {
         movieViewModel.loadFavorites(context)
         movieViewModel.loadMovieDetails(id, isSeries)
     }
 
     fun playSources(title: String, sources: List<Source>) {
-        val valid = sources.filter { it.url.isNotBlank() }
+        val valid = sources.filter { it.url.orEmpty().isNotBlank() }
         when (valid.size) {
             0 -> Unit
             1 -> navigateToPlayer(navController, title, valid.first(), valid)
@@ -118,6 +189,19 @@ fun DetailsScreen(
                 pendingSources = valid
                 showQualityDialog = true
             }
+        }
+    }
+
+    fun downloadSources(title: String, sources: List<Source>, posterUrl: String = currentMovie.image) {
+        val valid = sources.filter { source ->
+            val url = source.url.orEmpty().trim()
+            url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        }
+        if (valid.isNotEmpty()) {
+            downloadPendingTitle = title
+            downloadPendingSources = valid.distinctBy { it.url.orEmpty().trim() }
+            downloadPendingPoster = posterUrl
+            showDownloadQualityDialog = true
         }
     }
 
@@ -136,7 +220,8 @@ fun DetailsScreen(
                         playEnabled = primarySources.isNotEmpty(),
                         onBack = { navController.popBackStack() },
                         onFavorite = { movieViewModel.toggleFavorite(context, currentMovie) },
-                        onPlay = { playSources(primaryPlayTitle, primarySources) }
+                        onPlay = { playSources(primaryPlayTitle, primarySources) },
+                        onDownload = { downloadSources(primaryPlayTitle, primarySources, currentMovie.cover.ifBlank { currentMovie.image }) }
                     )
                 }
             }
@@ -148,13 +233,13 @@ fun DetailsScreen(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (currentMovie.imdb > 0.0 && currentMovie.imdb < 10.0) {
-                            QuickFact(icon = FeatherIcons.Star, value = String.format("%.1f / 10", currentMovie.imdb), label = "IMDb", accent = true, modifier = Modifier.weight(1f))
+                            QuickFact(icon = Icons.Rounded.Star, value = String.format("%.1f / 10", currentMovie.imdb), label = "IMDb", accent = true, modifier = Modifier.weight(1f))
                         }
                         if (currentMovie.year > 0) {
-                            QuickFact(icon = FeatherIcons.Calendar, value = currentMovie.year.toString(), label = "Release", modifier = Modifier.weight(1f))
+                            QuickFact(icon = Icons.Rounded.DateRange, value = currentMovie.year.toString(), label = "Release", modifier = Modifier.weight(1f))
                         }
                         currentMovie.duration?.takeIf { it.isNotBlank() }?.let {
-                            QuickFact(icon = FeatherIcons.Clock, value = it, label = "Duration", modifier = Modifier.weight(1f))
+                            QuickFact(icon = Icons.Rounded.Schedule, value = it, label = "Duration", modifier = Modifier.weight(1f))
                         }
                     }
 
@@ -234,7 +319,11 @@ fun DetailsScreen(
                         }
                     }
                     state.seasons.isNotEmpty() -> item(key = "seasons") {
-                        SeasonsSection(seasons = state.seasons) { episodeTitle, sources -> playSources(episodeTitle, sources) }
+                        SeasonsSection(
+                            seasons = state.seasons,
+                            onEpisodePlayClick = { episodeTitle, sources -> playSources(episodeTitle, sources) },
+                            onEpisodeDownloadClick = { episodeTitle, sources, poster -> downloadSources(episodeTitle, sources, poster) }
+                        )
                     }
                     else -> item(key = "no_seasons") {
                         Text(
@@ -259,17 +348,17 @@ fun DetailsScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 showQualityDialog = false
-                                navigateToPlayer(navController, "$pendingTitle (${source.quality})", source, pendingSources)
+                                navigateToPlayer(navController, "$pendingTitle (${source.quality.orEmpty()})", source, pendingSources)
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = OwlySurfaceSoft
                         ) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(source.quality.ifBlank { "Standard" }, color = OwlyInk, style = MaterialTheme.typography.titleSmall)
-                                    Text(source.type.uppercase(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+                                    Text(source.quality.orEmpty().ifBlank { "Standard" }, color = OwlyInk, style = MaterialTheme.typography.titleSmall)
+                                    Text(source.type.orEmpty().uppercase(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
                                 }
-                                Icon(FeatherIcons.Play, contentDescription = "Play", tint = OwlyAccent)
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = OwlyAccent)
                             }
                         }
                     }
@@ -277,6 +366,52 @@ fun DetailsScreen(
             },
             confirmButton = {},
             dismissButton = { TextButton(onClick = { showQualityDialog = false }) { Text("Cancel", color = OwlyMuted) } },
+            containerColor = OwlySurface
+        )
+    }
+
+    if (showDownloadQualityDialog) {
+        AlertDialog(
+            onDismissRequest = { showDownloadQualityDialog = false },
+            title = { Text("Download quality", color = OwlyInk, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Choose a source to save for offline viewing.",
+                        color = OwlyMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    downloadPendingSources.forEach { source ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                showDownloadQualityDialog = false
+                                requestDownload(
+                                    PendingDownloadSelection(
+                                        title = downloadPendingTitle,
+                                        source = source,
+                                        posterUrl = downloadPendingPoster
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = OwlySurfaceSoft
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(source.quality.orEmpty().ifBlank { "Auto" }, color = OwlyInk, style = MaterialTheme.typography.titleSmall)
+                                    Text(source.type.orEmpty().ifBlank { "Auto-detected format" }.uppercase(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Icon(Icons.Rounded.Download, contentDescription = "Download ${source.quality.orEmpty()}", tint = OwlyAccent)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showDownloadQualityDialog = false }) { Text("Cancel", color = OwlyMuted) } },
             containerColor = OwlySurface
         )
     }
@@ -290,7 +425,8 @@ private fun DetailHero(
     playEnabled: Boolean,
     onBack: () -> Unit,
     onFavorite: () -> Unit,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onDownload: () -> Unit
 ) {
     Box(Modifier.fillMaxWidth().height(470.dp).background(Color(0xFF11151D))) {
         AsyncImage(
@@ -314,8 +450,8 @@ private fun DetailHero(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlayerTopAction(icon = FeatherIcons.ArrowLeft, description = "Back", onClick = onBack)
-            PlayerTopAction(icon = FeatherIcons.Heart, description = if (isFavorite) "Remove from My List" else "Add to My List", onClick = onFavorite, tint = if (isFavorite) OwlyAccent else Color.White)
+            PlayerTopAction(icon = Icons.AutoMirrored.Rounded.ArrowBack, description = "Back", onClick = onBack)
+            PlayerTopAction(icon = Icons.Rounded.Favorite, description = if (isFavorite) "Remove from My List" else "Add to My List", onClick = onFavorite, tint = if (isFavorite) OwlyAccent else Color.White)
         }
         Column(
             modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp, vertical = 23.dp),
@@ -328,25 +464,39 @@ private fun DetailHero(
                 if (movie.year > 0 && movie.duration != null) Text("·", color = Color.White.copy(alpha = 0.7f))
                 movie.duration?.let { Text(it, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge) }
                 if (movie.imdb > 0.0 && movie.imdb < 10.0) {
-                    Icon(FeatherIcons.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Rounded.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(14.dp))
                     Text(String.format("%.1f", movie.imdb), color = Color.White, style = MaterialTheme.typography.labelLarge)
                 }
             }
-            Button(
-                onClick = onPlay,
-                enabled = playEnabled,
-                modifier = Modifier.fillMaxWidth().height(53.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF202226),
-                    disabledContainerColor = Color.White.copy(alpha = 0.74f),
-                    disabledContentColor = Color(0xFF777D87)
-                )
-            ) {
-                Icon(FeatherIcons.Play, contentDescription = null, modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (!playEnabled) "Playback unavailable" else if (isSeries) "Play first episode" else "Play movie", fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onPlay,
+                    enabled = playEnabled,
+                    modifier = Modifier.weight(1.25f).height(53.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF202226),
+                        disabledContainerColor = Color.White.copy(alpha = 0.74f),
+                        disabledContentColor = Color(0xFF777D87)
+                    )
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (!playEnabled) "Unavailable" else if (isSeries) "Play episode" else "Play movie", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onDownload,
+                    enabled = playEnabled,
+                    modifier = Modifier.weight(0.9f).height(53.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.72f)),
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Download", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -392,7 +542,11 @@ private fun QuickFact(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun SeasonsSection(seasons: List<Season>, onEpisodePlayClick: (String, List<Source>) -> Unit) {
+fun SeasonsSection(
+    seasons: List<Season>,
+    onEpisodePlayClick: (String, List<Source>) -> Unit,
+    onEpisodeDownloadClick: (String, List<Source>, String) -> Unit
+) {
     var selectedSeasonIndex by remember(seasons) { mutableIntStateOf(0) }
     val currentSeason = seasons.getOrNull(selectedSeasonIndex)
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -421,7 +575,12 @@ fun SeasonsSection(seasons: List<Season>, onEpisodePlayClick: (String, List<Sour
         if (currentSeason != null && currentSeason.episodes.isNotEmpty()) {
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 currentSeason.episodes.forEachIndexed { index, episode ->
-                    EpisodeCard(episode, index + 1) { onEpisodePlayClick(episode.title, episode.sources) }
+                    EpisodeCard(
+                        episode = episode,
+                        episodeNumber = index + 1,
+                        onPlayClick = { onEpisodePlayClick(episode.title, episode.sources) },
+                        onDownloadClick = { onEpisodeDownloadClick(episode.title, episode.sources, episode.image) }
+                    )
                 }
             }
         } else {
@@ -431,8 +590,13 @@ fun SeasonsSection(seasons: List<Season>, onEpisodePlayClick: (String, List<Sour
 }
 
 @Composable
-fun EpisodeCard(episode: Episode, episodeNumber: Int, onPlayClick: () -> Unit) {
-    val hasStream = episode.sources.any { it.url.isNotBlank() }
+fun EpisodeCard(
+    episode: Episode,
+    episodeNumber: Int,
+    onPlayClick: () -> Unit,
+    onDownloadClick: () -> Unit
+) {
+    val hasStream = episode.sources.any { it.url.orEmpty().isNotBlank() }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(enabled = hasStream, onClick = onPlayClick),
         colors = CardDefaults.cardColors(containerColor = OwlySurface),
@@ -446,7 +610,7 @@ fun EpisodeCard(episode: Episode, episodeNumber: Int, onPlayClick: () -> Unit) {
                 }
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.19f)))
                 Surface(color = Color.Black.copy(alpha = 0.55f), shape = CircleShape, modifier = Modifier.size(34.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(FeatherIcons.Play, contentDescription = "Play episode", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, contentDescription = "Play episode", tint = Color.White, modifier = Modifier.size(18.dp)) }
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -456,22 +620,29 @@ fun EpisodeCard(episode: Episode, episodeNumber: Int, onPlayClick: () -> Unit) {
                 episode.duration?.takeIf { it.isNotBlank() }?.let { Text(it, color = OwlyMuted, style = MaterialTheme.typography.labelSmall) }
                 if (!hasStream) Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
             }
-            if (hasStream) Icon(FeatherIcons.Play, contentDescription = "Play", tint = OwlyAccent, modifier = Modifier.padding(horizontal = 5.dp))
+            if (hasStream) {
+                IconButton(onClick = onPlayClick) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play episode", tint = OwlyAccent)
+                }
+                IconButton(onClick = onDownloadClick) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Download episode", tint = OwlyMuted)
+                }
+            }
         }
     }
 }
 
 private fun navigateToPlayer(navController: NavController, title: String, source: Source, sources: List<Source> = listOf(source)) {
-    val streamUrl = source.url.trim()
+    val streamUrl = source.url.orEmpty().trim()
     if (streamUrl.isBlank()) return
-    val validSources = sources.filter { it.url.isNotBlank() }
+    val validSources = sources.filter { it.url.orEmpty().isNotBlank() }
     val sourcesJson = org.json.JSONArray().apply {
         validSources.forEach { item ->
             put(org.json.JSONObject().apply {
                 put("id", item.id)
-                put("quality", item.quality)
-                put("type", item.type)
-                put("url", item.url)
+                put("quality", item.quality.orEmpty())
+                put("type", item.type.orEmpty())
+                put("url", item.url.orEmpty())
             })
         }
     }.toString()
@@ -479,6 +650,7 @@ private fun navigateToPlayer(navController: NavController, title: String, source
         set("owly_player_title", title)
         set("owly_player_url", streamUrl)
         set("owly_player_sources", sourcesJson)
+        set("owly_player_offline", false)
     }
     navController.navigate("Player screen")
 }
