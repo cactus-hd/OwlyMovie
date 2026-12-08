@@ -109,7 +109,7 @@ fun homescreen(
     var pendingGenreId by remember(state.selectedGenreId) { mutableIntStateOf(state.selectedGenreId) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    LaunchedEffect(Unit) { movieViewModel.loadFavorites(context) }
+    LaunchedEffect(Unit) { movieViewModel.loadWatchlist(context) }
 
     val distinctMovies = remember(state.movies) {
         state.movies.filter { it.isAllowedCatalogueItem() }.distinctBy { "${it.type}_${it.id}" }
@@ -150,7 +150,7 @@ fun homescreen(
             HomeHeader(
                 onSearch = { navController.navigate("Search screen") },
                 onDownloads = { navController.navigate("Downloads screen") },
-                onWatchlist = { navController.navigate("Favorites screen") },
+                onWatchlist = { navController.navigate("Watchlist screen") },
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme
             )
@@ -253,9 +253,9 @@ fun homescreen(
                                 featuredPicks.getOrNull(page)?.let { movie ->
                                     FeaturedMovieCard(
                                         movie = movie,
-                                        isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
+                                        isInWatchlist = movieViewModel.isInWatchlist(movie.id, movie.type),
                                         onOpen = { openDetails(navController, movie.type, movie.id) },
-                                        onFavorite = { movieViewModel.toggleFavorite(context, movie) }
+                                        onWatchlist = { movieViewModel.toggleWatchlist(context, movie) }
                                     )
                                 }
                             }
@@ -334,9 +334,9 @@ fun homescreen(
                         row.forEach { movie ->
                             MoviePosterCard(
                                 movie = movie,
-                                isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
+                                isInWatchlist = movieViewModel.isInWatchlist(movie.id, movie.type),
                                 onOpen = { openDetails(navController, movie.type, movie.id) },
-                                onFavorite = { movieViewModel.toggleFavorite(context, movie) },
+                                onWatchlist = { movieViewModel.toggleWatchlist(context, movie) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -478,7 +478,7 @@ private fun HomeHeader(
                 actionSize
             )
             HeaderAction(Icons.Rounded.Download, "Downloads", onDownloads, actionSize)
-            HeaderAction(Icons.Rounded.Favorite, "My list", onWatchlist, actionSize)
+            HeaderAction(Icons.Rounded.BookmarkBorder, "Watchlist", onWatchlist, actionSize)
         }
     }
 }
@@ -534,9 +534,9 @@ private fun ContentTypeOption(text: String, icon: ImageVector, selected: Boolean
 @Composable
 private fun FeaturedMovieCard(
     movie: Movie,
-    isFavorite: Boolean,
+    isInWatchlist: Boolean,
     onOpen: () -> Unit,
-    onFavorite: () -> Unit
+    onWatchlist: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxSize().clickable(onClick = onOpen),
@@ -568,10 +568,10 @@ private fun FeaturedMovieCard(
                 Text("OWLY PICK", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
             }
             IconButton(
-                onClick = onFavorite,
+                onClick = onWatchlist,
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.40f))
             ) {
-                Icon(Icons.Rounded.Favorite, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White)
+                Icon(if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, contentDescription = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist", tint = if (isInWatchlist) OwlyAccent else Color.White)
             }
             Column(
                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 19.dp, vertical = 18.dp),
@@ -621,9 +621,9 @@ private fun MovieSection(
             items(movies, key = { "${title}_${it.type}_${it.id}" }) { movie ->
                 MoviePosterCard(
                     movie = movie,
-                    isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
+                    isInWatchlist = movieViewModel.isInWatchlist(movie.id, movie.type),
                     onOpen = { openDetails(navController, movie.type, movie.id) },
-                    onFavorite = { movieViewModel.toggleFavorite(context, movie) },
+                    onWatchlist = { movieViewModel.toggleWatchlist(context, movie) },
                     modifier = Modifier.width(145.dp)
                 )
             }
@@ -632,7 +632,7 @@ private fun MovieSection(
 }
 
 @Composable
-private fun MoviePosterCard(movie: Movie, isFavorite: Boolean, onOpen: () -> Unit, onFavorite: () -> Unit, modifier: Modifier = Modifier) {
+private fun MoviePosterCard(movie: Movie, isInWatchlist: Boolean, onOpen: () -> Unit, onWatchlist: () -> Unit, modifier: Modifier = Modifier) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.975f else 1f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow), label = "poster-scale")
@@ -642,10 +642,10 @@ private fun MoviePosterCard(movie: Movie, isFavorite: Boolean, onOpen: () -> Uni
         Box(Modifier.fillMaxWidth().height(205.dp).clip(RoundedCornerShape(16.dp)).background(OwlySurfaceSoft)) {
             AsyncImage(model = movie.image.ifEmpty { movie.cover }, contentDescription = movie.title, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             IconButton(
-                onClick = onFavorite,
+                onClick = onWatchlist,
                 modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f))
             ) {
-                Icon(Icons.Rounded.Favorite, contentDescription = if (isFavorite) "Remove from My List" else "Add to My List", tint = if (isFavorite) OwlyAccent else Color.White, modifier = Modifier.size(17.dp))
+                Icon(if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, contentDescription = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist", tint = if (isInWatchlist) OwlyAccent else Color.White, modifier = Modifier.size(17.dp))
             }
             if (movie.type == "serie") {
                 Surface(modifier = Modifier.align(Alignment.BottomStart).padding(7.dp), color = Color.Black.copy(alpha = 0.60f), shape = RoundedCornerShape(7.dp)) {
@@ -693,9 +693,9 @@ fun ItemUi(movie: Movie, navController: NavController, movieViewModel: MovieView
     val context = LocalContext.current
     MoviePosterCard(
         movie = movie,
-        isFavorite = movieViewModel.isFavorite(movie.id, movie.type),
+        isInWatchlist = movieViewModel.isInWatchlist(movie.id, movie.type),
         onOpen = { openDetails(navController, movie.type, movie.id) },
-        onFavorite = { movieViewModel.toggleFavorite(context, movie) },
+        onWatchlist = { movieViewModel.toggleWatchlist(context, movie) },
         modifier = Modifier.padding(horizontal = 5.dp, vertical = 8.dp)
     )
 }
@@ -705,7 +705,7 @@ fun HomeTopBar(navController: NavController, isDarkTheme: Boolean = false, onTog
     HomeHeader(
         onSearch = { navController.navigate("Search screen") },
         onDownloads = { navController.navigate("Downloads screen") },
-        onWatchlist = { navController.navigate("Favorites screen") },
+        onWatchlist = { navController.navigate("Watchlist screen") },
         isDarkTheme = isDarkTheme,
         onToggleTheme = onToggleTheme
     )

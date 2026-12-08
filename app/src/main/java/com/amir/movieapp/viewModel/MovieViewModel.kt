@@ -19,7 +19,7 @@ import com.amir.movieapp.repository.MovieRepository
 import com.amir.movieapp.repository.SearchRepository
 import com.amir.movieapp.repository.SeasonsRepository
 import com.amir.movieapp.repository.SeriesRepository
-import com.amir.movieapp.utils.FavoriteManager
+import com.amir.movieapp.utils.WatchlistManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -238,17 +238,17 @@ class MovieViewModel : ViewModel() {
         state = state.copy(selectedSeries = series)
     }
 
-    fun loadFavorites(context: Context) {
-        state = state.copy(favoriteMovies = FavoriteManager.getFavorites(context))
+    fun loadWatchlist(context: Context) {
+        state = state.copy(watchlistMovies = WatchlistManager.getWatchlist(context))
     }
 
-    fun toggleFavorite(context: Context, movie: Movie) {
-        FavoriteManager.toggleFavorite(context, movie)
-        loadFavorites(context)
+    fun toggleWatchlist(context: Context, movie: Movie) {
+        WatchlistManager.toggleWatchlist(context, movie)
+        loadWatchlist(context)
     }
 
-    fun isFavorite(movieId: Int, type: String? = null): Boolean = state.favoriteMovies.any { favorite ->
-        favorite.id == movieId && (type == null || favorite.type == type)
+    fun isInWatchlist(movieId: Int, type: String? = null): Boolean = state.watchlistMovies.any { saved ->
+        saved.id == movieId && (type == null || saved.type == type)
     }
 }
 
@@ -258,7 +258,7 @@ data class ScreenState(
     val genres: List<Genre> = emptyList(),
     val filterType: FilterType = FilterType.DEFAULT,
     val movies: List<Movie> = emptyList(),
-    val favoriteMovies: List<Movie> = emptyList(),
+    val watchlistMovies: List<Movie> = emptyList(),
     val page: Int = 0,
     val isEndReached: Boolean = false,
     val isLoading: Boolean = false,

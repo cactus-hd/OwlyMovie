@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.amir.movieapp.R
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
@@ -29,7 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -50,7 +50,8 @@ import com.amir.movieapp.viewModel.MovieViewModel
 private data class MainDestination(
     val route: String,
     val label: String,
-    val icon: ImageVector
+    val normalIcon: Int,
+    val selectedIcon: Int
 )
 
 @Composable
@@ -64,10 +65,10 @@ fun navigation(
     val currentRoute = backStackEntry?.destination?.route
 
     val destinations = listOf(
-        MainDestination("Home screen", "Home", Icons.Rounded.Home),
-        MainDestination("Search screen", "Search", Icons.Rounded.Search),
-        MainDestination("Favorites screen", "My List", Icons.Rounded.Favorite),
-        MainDestination("Downloads screen", "Downloads", Icons.Rounded.Download)
+        MainDestination("Home screen", "Home", R.drawable.ic_nav_home_normal, R.drawable.ic_nav_home_selected),
+        MainDestination("Search screen", "Search", R.drawable.ic_nav_search_normal, R.drawable.ic_nav_search_selected),
+        MainDestination("Watchlist screen", "Watchlist", R.drawable.ic_nav_watchlist_normal, R.drawable.ic_nav_watchlist_selected),
+        MainDestination("Downloads screen", "Downloads", R.drawable.ic_nav_downloads_normal, R.drawable.ic_nav_downloads_selected)
     )
     val showBottomBar = destinations.any { it.route == currentRoute }
     val isPlayerRoute = currentRoute == "Player screen"
@@ -121,8 +122,8 @@ fun navigation(
             composable("Search screen") {
                 SearchScreen(navController = navController, movieViewModel = movieViewModel)
             }
-            composable("Favorites screen") {
-                FavoritesScreen(navController = navController, movieViewModel = movieViewModel)
+            composable("Watchlist screen") {
+                WatchlistScreen(navController = navController, movieViewModel = movieViewModel)
             }
             composable("Downloads screen") {
                 DownloadsScreen(navController = navController)
@@ -193,11 +194,6 @@ private fun FloatingBottomNavigation(
                         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                         label = "navigation-indicator"
                     )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) OwlyAccent else OwlyMuted,
-                        label = "navigation-content"
-                    )
-
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -216,11 +212,13 @@ private fun FloatingBottomNavigation(
                                     .size(width = 58.dp, height = 34.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = destination.icon,
+                                Image(
+                                    painter = painterResource(
+                                        if (selected) destination.selectedIcon else destination.normalIcon
+                                    ),
                                     contentDescription = destination.label,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
                                 )
                             }
                         }

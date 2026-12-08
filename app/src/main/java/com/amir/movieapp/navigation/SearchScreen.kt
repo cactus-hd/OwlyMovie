@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -88,11 +89,14 @@ import com.amir.movieapp.viewModel.MovieViewModel
 @Composable
 fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
     val state = movieViewModel.state
+    val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var showFilters by remember { mutableStateOf(false) }
     var selectedType by remember { mutableStateOf("All") }
     var selectedGenreId by remember { mutableStateOf(0) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { movieViewModel.loadWatchlist(context) }
 
     val filteredResults = remember(state.searchResults, selectedType, selectedGenreId) {
         state.searchResults.filter { poster ->
@@ -240,7 +244,9 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                                 items(filteredResults, key = { "${it.type}_${it.id}" }) { poster ->
                                     SearchPosterCard(
                                         poster = poster,
-                                        onClick = { openDetails(navController, poster.type, poster.id) }
+                                        isInWatchlist = movieViewModel.isInWatchlist(poster.id, poster.type),
+                                        onClick = { openDetails(navController, poster.type, poster.id) },
+                                        onWatchlist = { movieViewModel.toggleWatchlist(context, poster.toMovie()) }
                                     )
                                 }
                             }
@@ -312,7 +318,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
 }
 
 @Composable
-private fun SearchPosterCard(poster: Poster, onClick: () -> Unit) {
+private fun SearchPosterCard(poster: Poster, isInWatchlist: Boolean, onClick: () -> Unit, onWatchlist: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
@@ -349,6 +355,18 @@ private fun SearchPosterCard(poster: Poster, onClick: () -> Unit) {
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onWatchlist,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(36.dp)
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.48f))
+                ) {
+                    Icon(
+                        if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                        tint = if (isInWatchlist) OwlyAccent else Color.White,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

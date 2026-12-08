@@ -3,11 +3,8 @@ package com.amir.movieapp.navigation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
-
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -16,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,29 +27,37 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,13 +66,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.media3.common.util.UnstableApi
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import com.amir.movieapp.downloads.OwlyDownloadManager
 import com.amir.movieapp.models.Episode
 import com.amir.movieapp.models.Movie
 import com.amir.movieapp.models.Season
@@ -82,9 +88,6 @@ import com.amir.movieapp.ui.theme.OwlyRating
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
-import androidx.compose.material3.OutlinedButton
-import com.amir.movieapp.downloads.OwlyDownloadManager
-import androidx.media3.common.util.UnstableApi
 
 private data class PendingDownloadSelection(
     val title: String,
@@ -92,7 +95,6 @@ private data class PendingDownloadSelection(
     val posterUrl: String
 )
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun DetailsScreen(
@@ -104,26 +106,41 @@ fun DetailsScreen(
     val context = LocalContext.current
     val state = movieViewModel.state
     val isSeries = type == "serie"
-    val currentMovie = remember(state.movies, state.favoriteMovies, state.searchResults, id, type) {
+    val currentMovie = remember(state.movies, state.watchlistMovies, state.searchResults, id, type) {
         state.movies.firstOrNull { it.id == id && it.type == type }
-            ?: state.favoriteMovies.firstOrNull { it.id == id && it.type == type }
+            ?: state.watchlistMovies.firstOrNull { it.id == id && it.type == type }
             ?: state.searchResults.firstOrNull { it.id == id && it.type == type }?.toMovie()
             ?: Movie(id = id, title = "Title unavailable", type = type)
     }
-    val isFavorite = movieViewModel.isFavorite(id, type)
-    val movieSources = remember(currentMovie.sources) { currentMovie.sources.filter { it.url.orEmpty().isNotBlank() } }
+    val isInWatchlist = movieViewModel.isInWatchlist(id, type)
+    val movieSources = remember(currentMovie.sources) {
+        currentMovie.sources.orEmpty().filter {
+            val url = it.url.orEmpty().trim()
+            url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        }
+    }
     val firstPlayableEpisode = remember(state.seasons) {
         state.seasons.asSequence().flatMap { it.episodes.asSequence() }
-            .firstOrNull { episode -> episode.sources.any { it.url.orEmpty().isNotBlank() } }
+            .firstOrNull { episode -> episode.sources.orEmpty().any { it.url.orEmpty().startsWith("http://", true) || it.url.orEmpty().startsWith("https://", true) } }
     }
-    val primarySources = if (isSeries) firstPlayableEpisode?.sources.orEmpty().filter { it.url.orEmpty().isNotBlank() } else movieSources
+    val primarySources = if (isSeries) {
+        firstPlayableEpisode?.sources.orEmpty().filter { source ->
+            val url = source.url.orEmpty().trim()
+            url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        }
+    } else movieSources
     val primaryPlayTitle = if (isSeries) firstPlayableEpisode?.title ?: currentMovie.title else currentMovie.title
+    val detailMeta = if (isSeries && state.seasons.isNotEmpty()) {
+        val episodeCount = state.seasons.sumOf { it.episodes.size }
+        "${state.seasons.size} Seasons · $episodeCount Episodes"
+    } else {
+        currentMovie.genres.take(2).joinToString(" · ") { it.title }.ifBlank { if (isSeries) "TV Series" else "Feature Film" }
+    }
 
-    var overviewExpanded by remember(id) { mutableStateOf(false) }
+    var selectedTab by rememberSaveable(id, type) { mutableIntStateOf(0) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var pendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var pendingTitle by remember { mutableStateOf("") }
-
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
     var downloadPendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var downloadPendingTitle by remember { mutableStateOf("") }
@@ -176,12 +193,15 @@ fun DetailsScreen(
     }
 
     LaunchedEffect(id, type) {
-        movieViewModel.loadFavorites(context)
+        movieViewModel.loadWatchlist(context)
         movieViewModel.loadMovieDetails(id, isSeries)
     }
 
     fun playSources(title: String, sources: List<Source>) {
-        val valid = sources.filter { it.url.orEmpty().isNotBlank() }
+        val valid = sources.orEmpty().filter {
+            val url = it.url.orEmpty().trim()
+            url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        }
         when (valid.size) {
             0 -> Unit
             1 -> navigateToPlayer(navController, title, valid.first(), valid)
@@ -193,147 +213,131 @@ fun DetailsScreen(
         }
     }
 
-    fun downloadSources(title: String, sources: List<Source>, posterUrl: String = currentMovie.image) {
-        val valid = sources.filter { source ->
+    fun downloadSources(title: String, sources: List<Source>, posterUrl: String = currentMovie.image.orEmpty()) {
+        val valid = sources.orEmpty().filter { source ->
             val url = source.url.orEmpty().trim()
             url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
-        }
+        }.distinctBy { it.url.orEmpty().trim() }
         if (valid.isNotEmpty()) {
             downloadPendingTitle = title
-            downloadPendingSources = valid.distinctBy { it.url.orEmpty().trim() }
+            downloadPendingSources = valid
             downloadPendingPoster = posterUrl
             showDownloadQualityDialog = true
         }
     }
 
+    val suggestedMovies = remember(state.movies, currentMovie.id, currentMovie.type, currentMovie.genres) {
+        val sameType = state.movies.filter { it.id != currentMovie.id && it.type == currentMovie.type }
+        val genreIds = currentMovie.genres.orEmpty().mapTo(mutableSetOf()) { it.id }
+        val matching = if (genreIds.isEmpty()) emptyList() else sameType.filter { movie ->
+            movie.genres.orEmpty().any { it.id in genreIds }
+        }
+        (matching + sameType.filterNot { it in matching }).distinctBy { it.id }.take(12)
+    }
+
     Scaffold(containerColor = OwlyBackground) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 36.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             item(key = "detail_hero") {
-                AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 16 }) {
+                AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically { it / 18 }) {
                     DetailHero(
                         movie = currentMovie,
-                        isSeries = isSeries,
-                        isFavorite = isFavorite,
+                        isInWatchlist = isInWatchlist,
+                        detailMeta = detailMeta,
                         playEnabled = primarySources.isNotEmpty(),
                         onBack = { navController.popBackStack() },
-                        onFavorite = { movieViewModel.toggleFavorite(context, currentMovie) },
+                        onWatchlist = { movieViewModel.toggleWatchlist(context, currentMovie) },
                         onPlay = { playSources(primaryPlayTitle, primarySources) },
-                        onDownload = { downloadSources(primaryPlayTitle, primarySources, currentMovie.cover.ifBlank { currentMovie.image }) }
+                        onDownload = {
+                            downloadSources(primaryPlayTitle, primarySources, currentMovie.cover.ifBlank { currentMovie.image })
+                        }
                     )
                 }
             }
 
-            item(key = "quick_facts") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 22.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+            item(key = "detail_tabs") {
+                val tabTitles = listOf(if (isSeries) "Episodes" else "Watch", "Suggested", "About")
+                TabRow(
+                    selectedTabIndex = selectedTab.coerceIn(tabTitles.indices),
+                    containerColor = OwlyBackground,
+                    contentColor = OwlyAccent
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (currentMovie.imdb > 0.0 && currentMovie.imdb < 10.0) {
-                            QuickFact(icon = Icons.Rounded.Star, value = String.format("%.1f / 10", currentMovie.imdb), label = "IMDb", accent = true, modifier = Modifier.weight(1f))
+                    tabTitles.forEachIndexed { index, title ->
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            text = {
+                                Text(
+                                    title,
+                                    color = if (selectedTab == index) OwlyAccent else OwlyMuted,
+                                    fontWeight = if (selectedTab == index) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            when (selectedTab) {
+                0 -> {
+                    if (isSeries) {
+                        when {
+                            state.isDetailsLoading -> item(key = "episodes_loading") {
+                                Box(Modifier.fillMaxWidth().padding(42.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = OwlyAccent, strokeWidth = 2.5.dp)
+                                }
+                            }
+                            state.seasons.isNotEmpty() -> item(key = "series_episodes") {
+                                SeasonsSection(
+                                    seasons = state.seasons,
+                                    onEpisodePlayClick = { title, sources -> playSources(title, sources) },
+                                    onEpisodeDownloadClick = { title, sources, poster ->
+                                        downloadSources(title, sources, poster.ifBlank { currentMovie.cover.ifBlank { currentMovie.image } })
+                                    }
+                                )
+                            }
+                            else -> item(key = "series_empty") {
+                                DetailEmptyState(
+                                    title = "No episodes available",
+                                    message = state.detailsError ?: "Episodes for this series are not available yet."
+                                )
+                            }
                         }
-                        if (currentMovie.year > 0) {
-                            QuickFact(icon = Icons.Rounded.DateRange, value = currentMovie.year.toString(), label = "Release", modifier = Modifier.weight(1f))
-                        }
-                        currentMovie.duration?.takeIf { it.isNotBlank() }?.let {
-                            QuickFact(icon = Icons.Rounded.Schedule, value = it, label = "Duration", modifier = Modifier.weight(1f))
+                    } else {
+                        item(key = "movie_sources") {
+                            MovieSourcesSection(
+                                sources = movieSources,
+                                onPlay = { source -> playSources(currentMovie.title, listOf(source)) },
+                                onDownload = { source -> downloadSources(currentMovie.title, listOf(source), currentMovie.cover.ifBlank { currentMovie.image }) }
+                            )
                         }
                     }
-
-                    if (currentMovie.genres.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Text("Genres", style = MaterialTheme.typography.titleSmall, color = OwlyInk)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(currentMovie.genres.take(6), key = { it.id }) { genre ->
-                                    Surface(color = OwlySurfaceSoft, shape = RoundedCornerShape(9.dp)) {
-                                        Text(genre.title, color = OwlyMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
-                                    }
-                                }
-                                if (currentMovie.genres.size > 6) {
-                                    item {
-                                        Surface(color = OwlyAccentSoft, shape = RoundedCornerShape(9.dp)) {
-                                            Text("+${currentMovie.genres.size - 6}", color = OwlyAccent, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
-                                        }
+                }
+                1 -> {
+                    if (suggestedMovies.isEmpty()) {
+                        item(key = "suggested_empty") {
+                            DetailEmptyState("No suggestions yet", "More titles will appear here as the catalogue loads.")
+                        }
+                    } else {
+                        item(key = "suggested_titles") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                                horizontalArrangement = Arrangement.spacedBy(13.dp)
+                            ) {
+                                items(suggestedMovies, key = { "suggested_${it.type}_${it.id}" }) { movie ->
+                                    SuggestedMovieCard(movie) {
+                                        openDetails(navController, movie.type, movie.id)
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-
-            if (currentMovie.description.isNotBlank()) {
-                item(key = "overview") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Text("Overview", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
-                        Text(
-                            currentMovie.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = OwlyMuted,
-                            maxLines = if (overviewExpanded) Int.MAX_VALUE else 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (currentMovie.description.length > 220) {
-                            TextButton(onClick = { overviewExpanded = !overviewExpanded }, contentPadding = PaddingValues(0.dp)) {
-                                Text(if (overviewExpanded) "Read less" else "Read full overview", color = OwlyAccent, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (currentMovie.country.isNotEmpty()) {
-                item(key = "countries") {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Country", style = MaterialTheme.typography.titleSmall, color = OwlyInk)
-                        Text(currentMovie.country.take(3).joinToString(" · ") { it.title }, style = MaterialTheme.typography.bodyMedium, color = OwlyMuted)
-                    }
-                }
-            }
-
-            if (isSeries) {
-                item(key = "episodes_heading") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Episodes", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
-                            Text("Pick up where the story continues", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
-                        }
-                        if (state.seasons.isNotEmpty()) {
-                            Text("${state.seasons.size} seasons", style = MaterialTheme.typography.labelMedium, color = OwlyMuted)
-                        }
-                    }
-                }
-                when {
-                    state.isDetailsLoading -> item(key = "seasons_loading") {
-                        Box(Modifier.fillMaxWidth().padding(34.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = OwlyAccent, strokeWidth = 2.3.dp)
-                        }
-                    }
-                    state.seasons.isNotEmpty() -> item(key = "seasons") {
-                        SeasonsSection(
-                            seasons = state.seasons,
-                            onEpisodePlayClick = { episodeTitle, sources -> playSources(episodeTitle, sources) },
-                            onEpisodeDownloadClick = { episodeTitle, sources, poster -> downloadSources(episodeTitle, sources, poster) }
-                        )
-                    }
-                    else -> item(key = "no_seasons") {
-                        Text(
-                            state.detailsError ?: "No episodes are available for this series yet.",
-                            color = OwlyMuted,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
-                        )
-                    }
+                else -> item(key = "about_content") {
+                    AboutSection(movie = currentMovie)
                 }
             }
         }
@@ -349,7 +353,7 @@ fun DetailsScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 showQualityDialog = false
-                                navigateToPlayer(navController, "$pendingTitle (${source.quality.orEmpty()})", source, pendingSources)
+                                navigateToPlayer(navController, "$pendingTitle (${source.quality.orEmpty().ifBlank { "Standard" }})", source, pendingSources)
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = OwlySurfaceSoft
@@ -377,11 +381,7 @@ fun DetailsScreen(
             title = { Text("Download quality", color = OwlyInk, style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Choose a source to save for offline viewing.",
-                        color = OwlyMuted,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Text("Choose a source to save for offline viewing.", color = OwlyMuted, style = MaterialTheme.typography.bodySmall)
                     downloadPendingSources.forEach { source ->
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
@@ -397,10 +397,7 @@ fun DetailsScreen(
                             shape = RoundedCornerShape(12.dp),
                             color = OwlySurfaceSoft
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(source.quality.orEmpty().ifBlank { "Auto" }, color = OwlyInk, style = MaterialTheme.typography.titleSmall)
                                     Text(source.type.orEmpty().ifBlank { "Auto-detected format" }.uppercase(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
@@ -421,17 +418,17 @@ fun DetailsScreen(
 @Composable
 private fun DetailHero(
     movie: Movie,
-    isSeries: Boolean,
-    isFavorite: Boolean,
+    isInWatchlist: Boolean,
+    detailMeta: String,
     playEnabled: Boolean,
     onBack: () -> Unit,
-    onFavorite: () -> Unit,
+    onWatchlist: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit
 ) {
-    Box(Modifier.fillMaxWidth().height(470.dp).background(Color(0xFF11151D))) {
+    Box(Modifier.fillMaxWidth().height(438.dp).background(Color(0xFF11151D))) {
         AsyncImage(
-            model = movie.cover.ifEmpty { movie.image },
+            model = movie.cover.orEmpty().ifBlank { movie.image.orEmpty() },
             contentDescription = movie.title,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
@@ -439,82 +436,98 @@ private fun DetailHero(
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.46f),
-                    0.30f to Color.Black.copy(alpha = 0.12f),
-                    0.58f to Color.Black.copy(alpha = 0.28f),
+                    0f to Color.Black.copy(alpha = 0.42f),
+                    0.34f to Color.Black.copy(alpha = 0.18f),
+                    0.62f to Color.Black.copy(alpha = 0.50f),
                     1f to Color.Black.copy(alpha = 0.94f)
                 )
             )
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlayerTopAction(icon = Icons.AutoMirrored.Rounded.ArrowBack, description = "Back", onClick = onBack)
-            PlayerTopAction(icon = Icons.Rounded.Favorite, description = if (isFavorite) "Remove from My List" else "Add to My List", onClick = onFavorite, tint = if (isFavorite) OwlyAccent else Color.White)
+            HeroIconButton(
+                icon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White) },
+                onClick = onBack
+            )
+            HeroIconButton(
+                icon = {
+                    Icon(
+                        if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                        tint = if (isInWatchlist) OwlyAccent else Color.White
+                    )
+                },
+                onClick = onWatchlist
+            )
         }
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 22.dp, vertical = 23.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = 25.dp).padding(bottom = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Text(if (isSeries) "OWLY SERIES" else "OWLY MOVIE", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
-            Text(movie.title, color = Color.White, style = MaterialTheme.typography.displayMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (movie.year > 0) Text(movie.year.toString(), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge)
-                if (movie.year > 0 && movie.duration != null) Text("·", color = Color.White.copy(alpha = 0.7f))
-                movie.duration?.let { Text(it, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelLarge) }
-                if (movie.imdb > 0.0 && movie.imdb < 10.0) {
-                    Icon(Icons.Rounded.Star, contentDescription = null, tint = OwlyRating, modifier = Modifier.size(14.dp))
-                    Text(String.format("%.1f", movie.imdb), color = Color.White, style = MaterialTheme.typography.labelLarge)
-                }
+            Text(
+                movie.title,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (movie.description.orEmpty().isNotBlank()) {
+                Text(
+                    movie.description.orEmpty().trim(),
+                    color = Color.White.copy(alpha = 0.80f),
+                    style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 18.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (movie.year > 0) HeroMeta(movie.year.toString(), Icons.Rounded.DateRange)
+                movie.duration?.takeIf { it.isNotBlank() }?.let { HeroMeta(it, Icons.Rounded.Schedule) }
+                if (movie.imdb > 0.0 && movie.imdb < 10.0) HeroMeta(String.format("%.1f", movie.imdb), Icons.Rounded.Star, OwlyRating)
+                HeroMeta(detailMeta, null)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
                     onClick = onPlay,
                     enabled = playEnabled,
-                    modifier = Modifier.weight(1.12f).height(54.dp).defaultMinSize(minWidth = 0.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(48.dp),
+                    shape = RoundedCornerShape(25.dp),
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF202226),
-                        disabledContainerColor = Color.White.copy(alpha = 0.74f),
-                        disabledContentColor = Color(0xFF777D87)
+                        containerColor = OwlyAccent,
+                        contentColor = Color.White,
+                        disabledContainerColor = OwlyAccent.copy(alpha = 0.48f),
+                        disabledContentColor = Color.White.copy(alpha = 0.8f)
                     )
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (!playEnabled) "Unavailable" else if (isSeries) "Play episode" else "Play movie",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (playEnabled) "Play" else "Unavailable", fontWeight = FontWeight.SemiBold)
                 }
-                OutlinedButton(
+                IconButton(
                     onClick = onDownload,
                     enabled = playEnabled,
-                    modifier = Modifier.weight(1f).height(54.dp).defaultMinSize(minWidth = 0.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.72f)),
-                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White)
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "Download",
-                        fontSize = 13.sp,
-                        letterSpacing = (-0.25).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Clip
+                    Icon(
+                        Icons.Rounded.Download,
+                        contentDescription = "Download",
+                        tint = if (playEnabled) OwlyAccent else OwlyMuted,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
@@ -523,130 +536,234 @@ private fun DetailHero(
 }
 
 @Composable
-private fun PlayerTopAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    onClick: () -> Unit,
-    tint: Color = Color.White
-) {
-    IconButton(onClick = onClick, modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.36f))) {
-        Icon(icon, contentDescription = description, tint = tint)
+private fun HeroIconButton(icon: @Composable () -> Unit, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.38f))
+    ) { icon() }
+}
+
+@Composable
+private fun HeroMeta(value: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, tint: Color = Color.White) {
+    Row(
+        modifier = Modifier.padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        Text(value, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
 @Composable
-private fun QuickFact(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    value: String,
-    label: String,
-    accent: Boolean = false,
-    modifier: Modifier = Modifier
+private fun MovieSourcesSection(
+    sources: List<Source>,
+    onPlay: (Source) -> Unit,
+    onDownload: (Source) -> Unit
 ) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Available streams", style = MaterialTheme.typography.titleLarge, color = OwlyInk)
+        Text("Choose a quality to start watching or save it offline.", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+        if (sources.isEmpty()) {
+            DetailEmptyState("No playable source", "There are no playable streams for this title right now.")
+        } else {
+            sources.forEach { source ->
+                Surface(
+                    color = OwlySurface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 15.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(source.quality.orEmpty().ifBlank { "Standard" }, color = OwlyInk, style = MaterialTheme.typography.titleSmall)
+                            Text(source.type.orEmpty().ifBlank { "Video" }.uppercase(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        TextButton(onClick = { onPlay(source) }) { Text("Play", color = OwlyAccent) }
+                        IconButton(onClick = { onDownload(source) }) {
+                            Icon(Icons.Rounded.Download, contentDescription = "Download ${source.quality.orEmpty()}", tint = OwlyMuted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSection(movie: Movie) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(17.dp)
+    ) {
+        Text("About", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
+        if (movie.description.orEmpty().isNotBlank()) {
+            Text(movie.description.orEmpty().trim(), style = MaterialTheme.typography.bodyMedium, color = OwlyMuted, lineHeight = 23.sp)
+        }
+        if (movie.genres.orEmpty().isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Genres", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(movie.genres.orEmpty(), key = { it.id }) { genre ->
+                        Surface(color = OwlySurfaceSoft, shape = RoundedCornerShape(9.dp)) {
+                            Text(genre.title, color = OwlyMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
+                        }
+                    }
+                }
+            }
+        }
+        if (movie.country.orEmpty().isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Country", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
+                Text(movie.country.orEmpty().joinToString(" · ") { it.title }, style = MaterialTheme.typography.bodyMedium, color = OwlyMuted)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (movie.year > 0) DetailFact("Release year", movie.year.toString(), Modifier.weight(1f))
+            movie.duration?.takeIf { it.isNotBlank() }?.let { DetailFact("Duration", it, Modifier.weight(1f)) }
+            if (movie.imdb > 0.0 && movie.imdb < 10.0) DetailFact("IMDb", String.format("%.1f / 10", movie.imdb), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun DetailFact(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         color = OwlySurface,
-        shape = RoundedCornerShape(14.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, OwlySurfaceSoft)
+        shape = RoundedCornerShape(13.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(icon, contentDescription = null, tint = if (accent) OwlyRating else OwlyMuted, modifier = Modifier.size(17.dp))
+        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(value, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(label, color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun SeasonsSection(
-    seasons: List<Season>,
-    onEpisodePlayClick: (String, List<Source>) -> Unit,
-    onEpisodeDownloadClick: (String, List<Source>, String) -> Unit
-) {
-    var selectedSeasonIndex by remember(seasons) { mutableIntStateOf(0) }
-    val currentSeason = seasons.getOrNull(selectedSeasonIndex)
-    Column(modifier = Modifier.fillMaxWidth()) {
-        ScrollableTabRow(
-            selectedTabIndex = selectedSeasonIndex,
-            containerColor = OwlyBackground,
-            contentColor = OwlyInk,
-            edgePadding = 20.dp,
-            divider = {}
-        ) {
-            seasons.forEachIndexed { index, season ->
-                Tab(
-                    selected = selectedSeasonIndex == index,
-                    onClick = { selectedSeasonIndex = index },
-                    text = {
-                        Text(
-                            season.title.ifBlank { "Season ${index + 1}" },
-                            color = if (selectedSeasonIndex == index) OwlyAccent else OwlyMuted,
-                            fontWeight = if (selectedSeasonIndex == index) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (currentSeason != null && currentSeason.episodes.isNotEmpty()) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                currentSeason.episodes.forEachIndexed { index, episode ->
-                    EpisodeCard(
-                        episode = episode,
-                        episodeNumber = index + 1,
-                        onPlayClick = { onEpisodePlayClick(episode.title, episode.sources) },
-                        onDownloadClick = { onEpisodeDownloadClick(episode.title, episode.sources, episode.image) }
-                    )
-                }
-            }
-        } else {
-            Text("No episodes in this season.", color = OwlyMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp))
+private fun SuggestedMovieCard(movie: Movie, onClick: () -> Unit) {
+    Column(modifier = Modifier.width(132.dp).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        AsyncImage(
+            model = movie.image.orEmpty().ifBlank { movie.cover.orEmpty() },
+            contentDescription = movie.title,
+            modifier = Modifier.fillMaxWidth().height(188.dp).clip(RoundedCornerShape(13.dp)).background(OwlySurfaceSoft),
+            contentScale = ContentScale.Crop
+        )
+        Text(movie.title, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (movie.imdb > 0.0) Text("★ ${String.format("%.1f", movie.imdb)}", color = OwlyRating, style = MaterialTheme.typography.labelSmall)
+            if (movie.year > 0) Text(movie.year.toString(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
 @Composable
-fun EpisodeCard(
+private fun DetailEmptyState(title: String, message: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 34.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(title, color = OwlyInk, style = MaterialTheme.typography.titleMedium)
+        Text(message, color = OwlyMuted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SeasonsSection(
+    seasons: List<Season>,
+    onEpisodePlayClick: (String, List<Source>) -> Unit,
+    onEpisodeDownloadClick: (String, List<Source>, String) -> Unit
+) {
+    var selectedSeasonIndex by remember(seasons) { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(false) }
+    val currentSeason = seasons.getOrNull(selectedSeasonIndex)
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 17.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+        Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Surface(
+                color = OwlySurfaceSoft,
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier.clickable { expanded = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(currentSeason?.title?.ifBlank { "Season ${selectedSeasonIndex + 1}" } ?: "Season 1", color = OwlyInk, style = MaterialTheme.typography.labelLarge)
+                    Text("⌄", color = OwlyInk, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                seasons.forEachIndexed { index, season ->
+                    DropdownMenuItem(
+                        text = { Text(season.title.ifBlank { "Season ${index + 1}" }) },
+                        onClick = { selectedSeasonIndex = index; expanded = false }
+                    )
+                }
+            }
+        }
+        if (currentSeason != null && currentSeason.episodes.isNotEmpty()) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                currentSeason.episodes.forEachIndexed { index, episode ->
+                    EpisodeCard(
+                        episode = episode,
+                        episodeNumber = index + 1,
+                        onPlayClick = { onEpisodePlayClick(episode.title, episode.sources.orEmpty()) },
+                        onDownloadClick = { onEpisodeDownloadClick(episode.title, episode.sources.orEmpty(), episode.image.orEmpty()) }
+                    )
+                }
+            }
+        } else {
+            DetailEmptyState("No episodes in this season", "Choose another season or check again later.")
+        }
+    }
+}
+
+@Composable
+private fun EpisodeCard(
     episode: Episode,
     episodeNumber: Int,
     onPlayClick: () -> Unit,
     onDownloadClick: () -> Unit
 ) {
-    val hasStream = episode.sources.any { it.url.orEmpty().isNotBlank() }
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = hasStream, onClick = onPlayClick),
-        colors = CardDefaults.cardColors(containerColor = OwlySurface),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    val playableSources = episode.sources.orEmpty().filter { source ->
+        source.url.orEmpty().startsWith("http://", ignoreCase = true) || source.url.orEmpty().startsWith("https://", ignoreCase = true)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(OwlySurface)
+            .clickable(enabled = playableSources.isNotEmpty(), onClick = onPlayClick)
+            .padding(9.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(116.dp, 76.dp).clip(RoundedCornerShape(11.dp)).background(OwlySurfaceSoft), contentAlignment = Alignment.Center) {
-                if (episode.image.isNotBlank()) {
-                    AsyncImage(episode.image, contentDescription = episode.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                }
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.19f)))
-                Surface(color = Color.Black.copy(alpha = 0.55f), shape = CircleShape, modifier = Modifier.size(34.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, contentDescription = "Play episode", tint = Color.White, modifier = Modifier.size(18.dp)) }
-                }
+        Box(
+            modifier = Modifier.size(116.dp, 76.dp).clip(RoundedCornerShape(10.dp)).background(OwlySurfaceSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            if (episode.image.orEmpty().isNotBlank()) {
+                AsyncImage(episode.image.orEmpty(), contentDescription = episode.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("EPISODE $episodeNumber", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                Text(episode.title, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                episode.duration?.takeIf { it.isNotBlank() }?.let { Text(it, color = OwlyMuted, style = MaterialTheme.typography.labelSmall) }
-                if (!hasStream) Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
-            }
-            if (hasStream) {
-                IconButton(onClick = onPlayClick) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play episode", tint = OwlyAccent)
-                }
-                IconButton(onClick = onDownloadClick) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Download episode", tint = OwlyMuted)
-                }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.20f)))
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(27.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("EPISODE $episodeNumber", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Text(episode.title, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            episode.duration?.takeIf { it.isNotBlank() }?.let { Text(it, color = OwlyMuted, style = MaterialTheme.typography.labelSmall) }
+            if (playableSources.isEmpty()) Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+        }
+        if (playableSources.isNotEmpty()) {
+            IconButton(onClick = onDownloadClick) {
+                Icon(Icons.Rounded.Download, contentDescription = "Download episode", tint = OwlyInk)
             }
         }
     }
@@ -654,15 +771,17 @@ fun EpisodeCard(
 
 private fun navigateToPlayer(navController: NavController, title: String, source: Source, sources: List<Source> = listOf(source)) {
     val streamUrl = source.url.orEmpty().trim()
-    if (streamUrl.isBlank()) return
-    val validSources = sources.filter { it.url.orEmpty().isNotBlank() }
+    if (!streamUrl.startsWith("http://", ignoreCase = true) && !streamUrl.startsWith("https://", ignoreCase = true)) return
+    val validSources = sources.filter {
+        it.url.orEmpty().startsWith("http://", ignoreCase = true) || it.url.orEmpty().startsWith("https://", ignoreCase = true)
+    }
     val sourcesJson = org.json.JSONArray().apply {
         validSources.forEach { item ->
             put(org.json.JSONObject().apply {
                 put("id", item.id)
-                put("quality", item.quality.orEmpty())
-                put("type", item.type.orEmpty())
-                put("url", item.url.orEmpty())
+                put("quality", item.quality)
+                put("type", item.type)
+                put("url", item.url)
             })
         }
     }.toString()
