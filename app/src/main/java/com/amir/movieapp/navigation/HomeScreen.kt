@@ -170,9 +170,6 @@ fun homescreen(
         containerColor = OwlyBackground,
         topBar = {
             HomeHeader(
-                onSearch = { navController.navigate("Search screen") },
-                onDownloads = { navController.navigate("Downloads screen") },
-                onWatchlist = { navController.navigate("Watchlist screen") },
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme
             )
@@ -444,9 +441,6 @@ fun homescreen(
 
 @Composable
 private fun HomeHeader(
-    onSearch: () -> Unit,
-    onDownloads: () -> Unit,
-    onWatchlist: () -> Unit,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit
 ) {
@@ -502,15 +496,12 @@ private fun HomeHeader(
                     )
                 }
             }
-            HeaderAction(Icons.Rounded.Search, "Search", onSearch, actionSize)
             HeaderAction(
                 if (isDarkTheme) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
                 "Switch theme",
                 onToggleTheme,
                 actionSize
             )
-            HeaderAction(Icons.Rounded.Download, "Downloads", onDownloads, actionSize)
-            HeaderAction(Icons.Rounded.BookmarkBorder, "Watchlist", onWatchlist, actionSize)
         }
     }
 }
@@ -818,11 +809,8 @@ fun ItemUi(movie: Movie, navController: NavController, movieViewModel: MovieView
 }
 
 @Composable
-fun HomeTopBar(navController: NavController, isDarkTheme: Boolean = false, onToggleTheme: () -> Unit = {}) {
+fun HomeTopBar(isDarkTheme: Boolean = false, onToggleTheme: () -> Unit = {}) {
     HomeHeader(
-        onSearch = { navController.navigate("Search screen") },
-        onDownloads = { navController.navigate("Downloads screen") },
-        onWatchlist = { navController.navigate("Watchlist screen") },
         isDarkTheme = isDarkTheme,
         onToggleTheme = onToggleTheme
     )
