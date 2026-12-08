@@ -20,7 +20,9 @@ import com.amir.movieapp.repository.SearchRepository
 import com.amir.movieapp.repository.SeasonsRepository
 import com.amir.movieapp.repository.SeriesRepository
 import com.amir.movieapp.utils.WatchlistManager
+import com.amir.movieapp.utils.LastWatchedManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,6 +41,8 @@ class MovieViewModel : ViewModel() {
     private var searchJob: Job? = null
     private var contentJob: Job? = null
     private var detailsJob: Job? = null
+    private var recommendationPoolJob: Job? = null
+    private var recommendationPoolLoaded = false
     private var contentRequestVersion = 0
     private var consecutiveFilteredPages = 0
     private val maxConsecutiveFilteredPages = 8
@@ -242,6 +246,68 @@ class MovieViewModel : ViewModel() {
         state = state.copy(watchlistMovies = WatchlistManager.getWatchlist(context))
     }
 
+    fun loadLastWatched(context: Context) {
+        val lastWatched = LastWatchedManager.load(context)
+        state = state.copy(lastWatchedMovie = lastWatched)
+        if (lastWatched != null) loadRecommendationPool()
+    }
+
+    /** Called only when a valid stream is selected and playback is about to start. */
+    fun recordLastWatched(context: Context, movie: Movie) {
+        if (LastWatchedManager.save(context, movie)) {
+            state = state.copy(lastWatchedMovie = movie)
+            loadRecommendationPool()
+        }
+    }
+
+    private fun loadRecommendationPool() {
+        if (recommendationPoolLoaded || recommendationPoolJob?.isActive == true) return
+
+        recommendationPoolJob = viewModelScope.launch {
+            state = state.copy(isRecommendationLoading = true)
+            try {
+                val movieRequest = async {
+                    try {
+                        movieRepository.getMovies(page = 0, genreId = 0, filterType = FilterType.DEFAULT) to true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList<Movie>() to false
+                    }
+                }
+                val seriesRequest = async {
+                    try {
+                        seriesRepository.getSeries(page = 0, genreId = 0, filterType = FilterType.DEFAULT)
+                            .map { it.toMovie() } to true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList<Movie>() to false
+                    }
+                }
+
+                val (movieItems, movieRequestSucceeded) = movieRequest.await()
+                val (seriesItems, seriesRequestSucceeded) = seriesRequest.await()
+                val fetched = (movieItems + seriesItems)
+                    .filter { it.isAllowedCatalogueItem() && it.id > 0 && it.title.isNotBlank() }
+                    .distinctBy { "${it.type}_${it.id}" }
+
+                if (movieRequestSucceeded || seriesRequestSucceeded) {
+                    recommendationPoolLoaded = true
+                }
+                state = state.copy(
+                    recommendationPool = fetched,
+                    isRecommendationLoading = false
+                )
+            } catch (cancelled: CancellationException) {
+                state = state.copy(isRecommendationLoading = false)
+                throw cancelled
+            } catch (_: Exception) {
+                state = state.copy(isRecommendationLoading = false)
+            }
+        }
+    }
+
     fun toggleWatchlist(context: Context, movie: Movie) {
         WatchlistManager.toggleWatchlist(context, movie)
         loadWatchlist(context)
@@ -259,6 +325,9 @@ data class ScreenState(
     val filterType: FilterType = FilterType.DEFAULT,
     val movies: List<Movie> = emptyList(),
     val watchlistMovies: List<Movie> = emptyList(),
+    val lastWatchedMovie: Movie? = null,
+    val recommendationPool: List<Movie> = emptyList(),
+    val isRecommendationLoading: Boolean = false,
     val page: Int = 0,
     val isEndReached: Boolean = false,
     val isLoading: Boolean = false,

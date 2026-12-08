@@ -51,7 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.amir.movieapp.ui.components.AppText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -92,6 +92,7 @@ import com.amir.movieapp.ui.theme.OwlyRating
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
+import com.amir.movieapp.utils.RecommendationEngine
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -109,7 +110,10 @@ fun homescreen(
     var pendingGenreId by remember(state.selectedGenreId) { mutableIntStateOf(state.selectedGenreId) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    LaunchedEffect(Unit) { movieViewModel.loadWatchlist(context) }
+    LaunchedEffect(Unit) {
+        movieViewModel.loadWatchlist(context)
+        movieViewModel.loadLastWatched(context)
+    }
 
     val distinctMovies = remember(state.movies) {
         state.movies.filter { it.isAllowedCatalogueItem() }.distinctBy { "${it.type}_${it.id}" }
@@ -130,6 +134,24 @@ fun homescreen(
                 pagerState.animateScrollToPage(nextPage)
             }
         }
+    }
+
+    val recommendationCandidates = remember(
+        state.recommendationPool,
+        distinctMovies,
+        state.watchlistMovies,
+        state.searchResults
+    ) {
+        (state.recommendationPool + distinctMovies + state.watchlistMovies + state.searchResults.map { it.toMovie() })
+            .filter { it.isAllowedCatalogueItem() }
+            .distinctBy { "${it.type}_${it.id}" }
+    }
+    val recommendedMovies = remember(state.lastWatchedMovie, recommendationCandidates) {
+        RecommendationEngine.recommend(
+            lastWatched = state.lastWatchedMovie,
+            candidates = recommendationCandidates,
+            limit = 14
+        )
     }
 
     val topRated = remember(distinctMovies) {
@@ -286,6 +308,16 @@ fun homescreen(
                         title = "Freshly added",
                         subtitle = "New arrivals to add to your list",
                         movies = distinctMovies.take(16),
+                        navController = navController,
+                        movieViewModel = movieViewModel
+                    )
+                }
+
+                item(key = "recommended_for_you") {
+                    RecommendedForYouSection(
+                        lastWatched = state.lastWatchedMovie,
+                        recommendations = recommendedMovies,
+                        isLoading = state.isRecommendationLoading,
                         navController = navController,
                         movieViewModel = movieViewModel
                     )
@@ -596,6 +628,91 @@ private fun FeaturedMovieCard(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(7.dp))
                     Text("View title", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendedForYouSection(
+    lastWatched: Movie?,
+    recommendations: List<Movie>,
+    isLoading: Boolean,
+    navController: NavController,
+    movieViewModel: MovieViewModel
+) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text("Recommended for you", style = MaterialTheme.typography.headlineSmall, color = OwlyInk)
+            Text(
+                lastWatched?.let { "Because you watched ${it.title}" }
+                    ?: "A personal row built around the genres you watch",
+                style = MaterialTheme.typography.bodySmall,
+                color = OwlyMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (recommendations.isEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = OwlySurfaceSoft,
+                border = androidx.compose.foundation.BorderStroke(1.dp, OwlyLine.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(color = OwlyAccentSoft, shape = CircleShape, modifier = Modifier.size(40.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                        Text(
+                            when {
+                                lastWatched == null -> "Start watching to personalize this row"
+                                isLoading -> "Finding titles for you"
+                                lastWatched.genres.isEmpty() -> "No genre information available yet"
+                                else -> "No similar titles found yet"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = OwlyInk
+                        )
+                        Text(
+                            when {
+                                lastWatched == null -> "Play a movie or an episode and we’ll recommend titles with matching genres."
+                                isLoading -> "We’re checking movies and series with similar genres."
+                                lastWatched.genres.isEmpty() -> "This title has no genre tags, so we can’t build a reliable match."
+                                else -> "Try again after the catalogue has more titles in these genres."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OwlyMuted
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(recommendations, key = { "recommended_${it.type}_${it.id}" }) { movie ->
+                    MoviePosterCard(
+                        movie = movie,
+                        isInWatchlist = movieViewModel.isInWatchlist(movie.id, movie.type),
+                        onOpen = { openDetails(navController, movie.type, movie.id) },
+                        onWatchlist = { movieViewModel.toggleWatchlist(context, movie) },
+                        modifier = Modifier.width(145.dp)
+                    )
                 }
             }
         }

@@ -22,7 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.amir.movieapp.ui.components.AppText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -123,7 +123,7 @@ fun navigation(
                 SearchScreen(navController = navController, movieViewModel = movieViewModel)
             }
             composable("Watchlist screen") {
-                WatchlistScreen(navController = navController, movieViewModel = movieViewModel)
+                FavoritesScreen(navController = navController, movieViewModel = movieViewModel)
             }
             composable("Downloads screen") {
                 DownloadsScreen(navController = navController)
@@ -217,7 +217,9 @@ private fun FloatingBottomNavigation(
                                         if (selected) destination.selectedIcon else destination.normalIcon
                                     ),
                                     contentDescription = destination.label,
-                                    modifier = Modifier.fillMaxSize(),
+                                    // Keep the 128px source artwork crisp, but render it at a
+                                    // standard compact bottom-navigation icon size.
+                                    modifier = Modifier.size(24.dp),
                                     contentScale = ContentScale.Fit
                                 )
                             }

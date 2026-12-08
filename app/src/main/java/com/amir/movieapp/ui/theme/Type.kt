@@ -12,6 +12,10 @@ val GoogleSans = FontFamily(
     Font(R.font.google, FontWeight.Normal)
 )
 
+val EstedadMedium = FontFamily(
+    Font(R.font.estedad_medium, FontWeight.Medium)
+)
+
 val Typography = Typography(
     displayLarge = TextStyle(fontFamily = GoogleSans, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 42.sp),
     displayMedium = TextStyle(fontFamily = GoogleSans, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp),

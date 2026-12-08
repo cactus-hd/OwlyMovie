@@ -49,7 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
-import androidx.compose.material3.Text
+import com.amir.movieapp.ui.components.AppText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -106,10 +106,11 @@ fun DetailsScreen(
     val context = LocalContext.current
     val state = movieViewModel.state
     val isSeries = type == "serie"
-    val currentMovie = remember(state.movies, state.watchlistMovies, state.searchResults, id, type) {
+    val currentMovie = remember(state.movies, state.watchlistMovies, state.searchResults, state.recommendationPool, id, type) {
         state.movies.firstOrNull { it.id == id && it.type == type }
             ?: state.watchlistMovies.firstOrNull { it.id == id && it.type == type }
             ?: state.searchResults.firstOrNull { it.id == id && it.type == type }?.toMovie()
+            ?: state.recommendationPool.firstOrNull { it.id == id && it.type == type }
             ?: Movie(id = id, title = "Title unavailable", type = type)
     }
     val isInWatchlist = movieViewModel.isInWatchlist(id, type)
@@ -204,7 +205,10 @@ fun DetailsScreen(
         }
         when (valid.size) {
             0 -> Unit
-            1 -> navigateToPlayer(navController, title, valid.first(), valid)
+            1 -> {
+                movieViewModel.recordLastWatched(context, currentMovie)
+                navigateToPlayer(navController, title, valid.first(), valid)
+            }
             else -> {
                 pendingTitle = title
                 pendingSources = valid
@@ -353,6 +357,7 @@ fun DetailsScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 showQualityDialog = false
+                                movieViewModel.recordLastWatched(context, currentMovie)
                                 navigateToPlayer(navController, "$pendingTitle (${source.quality.orEmpty().ifBlank { "Standard" }})", source, pendingSources)
                             },
                             shape = RoundedCornerShape(12.dp),

@@ -51,7 +51,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.amir.movieapp.ui.components.AppText as Text
+import com.amir.movieapp.ui.components.PersianScriptVisualTransformation
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -136,6 +137,8 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 onValueChange = movieViewModel::onSearchQueryChanged,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge,
+                visualTransformation = PersianScriptVisualTransformation,
                 placeholder = { Text("Search titles, people, genres...", color = OwlyMuted) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = OwlyMuted) },
                 trailingIcon = {
