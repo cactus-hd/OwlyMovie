@@ -4,11 +4,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-/**
- * Theme-aware Owly color tokens.
- * The light palette keeps the original grey/white identity; the dark palette
- * is supplied by MovieappTheme and these tokens follow it automatically.
- */
 val OwlyBackground: Color
     @Composable get() = MaterialTheme.colorScheme.background
 

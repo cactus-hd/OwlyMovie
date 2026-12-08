@@ -379,7 +379,6 @@ private fun SearchPosterCard(poster: Poster, onClick: () -> Unit) {
 
 @Composable
 private fun AnimatedSearchResults(content: @Composable () -> Unit) {
-    // Keep this call outside the parent ColumnScope/BoxScope receivers.
     AnimatedVisibility(
         visible = true,
         enter = fadeIn() + slideInVertically { it / 14 }

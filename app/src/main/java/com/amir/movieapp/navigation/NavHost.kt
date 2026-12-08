@@ -74,8 +74,6 @@ fun navigation(
 
     Scaffold(
         containerColor = OwlyBackground,
-        // Browsing screens use Material 3's standard insets. The player opts out
-        // because it handles immersive system bars itself.
         contentWindowInsets = if (isPlayerRoute) {
             WindowInsets(0, 0, 0, 0)
         } else {
@@ -143,8 +141,6 @@ fun navigation(
                     movieViewModel = movieViewModel
                 )
             }
-            // The complete stream URL is passed through SavedStateHandle rather than
-            // embedding it in a navigation route (stream URLs often contain query strings).
             composable("Player screen") {
                 val sourceEntry = navController.previousBackStackEntry
                 PlayerScreen(

@@ -1,6 +1,3 @@
-# Gson reads these API response models reflectively. Keep their fields and constructors
-# stable so R8 cannot rename or remove JSON properties used by the converter.
 -keep class com.amir.movieapp.models.** { *; }
 
-# Keep runtime annotation and generic type metadata consumed by Retrofit and Gson.
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod

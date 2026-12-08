@@ -10,6 +10,15 @@ enum class DownloadStatus {
     RESTARTING
 }
 
+enum class PublicExportState {
+    NOT_AVAILABLE,
+    NOT_STARTED,
+    QUEUED,
+    COPYING,
+    SAVED,
+    FAILED
+}
+
 data class DownloadItem(
     val id: String,
     val title: String,
@@ -22,5 +31,9 @@ data class DownloadItem(
     val percentDownloaded: Float,
     val status: DownloadStatus,
     val failureReason: Int,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val publicExportSupported: Boolean = false,
+    val publicExportState: PublicExportState = PublicExportState.NOT_AVAILABLE,
+    val publicExportUri: String? = null,
+    val publicExportError: String? = null
 )

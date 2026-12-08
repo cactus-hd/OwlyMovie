@@ -175,10 +175,10 @@ fun PlayerScreen(
     val exoPlayer = remember(context, isOfflinePlayback) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // keep a smaller steady-state buffer to limit memory use
-                50_000, // cap buffering during longer streams
-                1_000,  // start after a short initial buffer
-                2_500   // resume promptly after rebuffering
+                15_000,
+                50_000,
+                1_000,
+                2_500
             )
             .build()
         ExoPlayer.Builder(context)

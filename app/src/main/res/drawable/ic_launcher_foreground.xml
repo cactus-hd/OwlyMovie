@@ -3,9 +3,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- A compact, geometric owl mark designed for the adaptive-icon safe area. -->
-    <path
+<path
         android:fillColor="#202226"
         android:pathData="M27,34 L21,17 L42,26 C49,23 59,23 66,26 L87,17 L81,36 C85,42 87,49 86,57 C84,75 71,88 54,91 C37,88 24,75 22,57 C21,48 23,40 27,34 Z" />
 

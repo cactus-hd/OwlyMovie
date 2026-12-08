@@ -134,8 +134,6 @@ class MovieViewModel : ViewModel() {
                 val uniqueItems = safeItems.filter { "${it.type}_${it.id}" !in knownKeys }
 
                 if (uniqueItems.isEmpty() && newItems.isNotEmpty() && consecutiveFilteredPages < maxConsecutiveFilteredPages) {
-                    // A page may contain only injected 10/10 entries or duplicate rows.
-                    // Skip a bounded number of such pages rather than ending the catalogue early.
                     consecutiveFilteredPages++
                     state = state.copy(page = requestedPage + 1, isLoading = false, error = null)
                     loadNextItems()

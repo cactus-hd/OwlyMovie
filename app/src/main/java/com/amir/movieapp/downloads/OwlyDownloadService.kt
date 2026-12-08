@@ -24,8 +24,6 @@ class OwlyDownloadService : DownloadService(NOTIFICATION_ID, 1_000L) {
 
     override fun getDownloadManager(): DownloadManager = OwlyDownloadManager.getDownloadManager(this)
 
-    // The service stays foreground while a download is active. On Android 12+ the platform
-    // does not invoke the scheduler for foreground download services.
     override fun getScheduler(): Scheduler? = null
 
     override fun getForegroundNotification(

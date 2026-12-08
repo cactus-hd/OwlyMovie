@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -62,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -416,31 +418,91 @@ private fun HomeHeader(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(OwlyBackground).padding(start = 19.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(OwlyBackground)
+            .padding(start = 15.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
     ) {
-        AsyncImage(
-            model = R.drawable.owly_logo,
-            contentDescription = "Owly Movie logo",
-            modifier = Modifier.size(46.dp),
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit
-        )
-        Column(modifier = Modifier.weight(1f).padding(start = 9.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text("OWLY MOVIE", style = MaterialTheme.typography.titleLarge, color = OwlyInk, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp)
-            Text("Find your next favourite", style = MaterialTheme.typography.bodySmall, color = OwlyMuted)
+        val compact = maxWidth < 430.dp
+        val veryCompact = maxWidth < 340.dp
+        val logoSize = when {
+            veryCompact -> 36.dp
+            compact -> 40.dp
+            else -> 46.dp
         }
-        HeaderAction(Icons.Rounded.Search, "Search", onSearch)
-        HeaderAction(if (isDarkTheme) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay, "Switch theme", onToggleTheme)
-        HeaderAction(Icons.Rounded.Download, "Downloads", onDownloads)
-        HeaderAction(Icons.Rounded.Favorite, "My list", onWatchlist)
+        val actionSize = 48.dp
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            AsyncImage(
+                model = R.drawable.owly_logo,
+                contentDescription = "Owly Movie logo",
+                modifier = Modifier.size(logoSize),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+            )
+            Column(
+                modifier = Modifier.weight(1f).padding(start = 7.dp, end = 3.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    if (compact) "OWLY" else "OWLY MOVIE",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = OwlyInk,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 17.sp else 20.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    letterSpacing = 0.15.sp
+                )
+                if (!compact) {
+                    Text(
+                        "Find your next favourite",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OwlyMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            HeaderAction(Icons.Rounded.Search, "Search", onSearch, actionSize)
+            HeaderAction(
+                if (isDarkTheme) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
+                "Switch theme",
+                onToggleTheme,
+                actionSize
+            )
+            HeaderAction(Icons.Rounded.Download, "Downloads", onDownloads, actionSize)
+            HeaderAction(Icons.Rounded.Favorite, "My list", onWatchlist, actionSize)
+        }
     }
 }
 
 @Composable
-private fun HeaderAction(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(icon, contentDescription = description, tint = OwlyInk, modifier = Modifier.size(22.dp))
+private fun HeaderAction(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    size: androidx.compose.ui.unit.Dp
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = OwlyInk,
+            modifier = Modifier.size(21.dp)
+        )
     }
 }
 

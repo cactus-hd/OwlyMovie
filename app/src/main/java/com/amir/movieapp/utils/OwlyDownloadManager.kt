@@ -171,7 +171,7 @@ object OwlyDownloadManager {
     }
 
     private fun enqueue(context: Context, request: DownloadRequest) {
-        // Starting from a foreground user action allows Android to keep long downloads alive.
+
         DownloadService.sendAddDownload(
             context.applicationContext,
             OwlyDownloadService::class.java,

@@ -1,5 +1,8 @@
 package com.amir.movieapp.navigation
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -64,6 +68,7 @@ import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.amir.movieapp.models.DownloadItem
 import com.amir.movieapp.models.DownloadStatus
+import com.amir.movieapp.models.PublicExportState
 import com.amir.movieapp.downloads.OwlyDownloadManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -75,8 +80,6 @@ import org.json.JSONObject
 @Composable
 fun DownloadsScreen(navController: NavController) {
     val context = LocalContext.current
-    // Construct the Media3 manager on the main thread. Index reads below run on IO.
-    // Keep initialization failures inside the screen instead of crashing composition.
     val managerResult = remember(context) { runCatching { OwlyDownloadManager.getDownloadManager(context) } }
     val manager = managerResult.getOrNull()
     var downloads by remember { mutableStateOf<List<DownloadItem>>(emptyList()) }
@@ -98,8 +101,6 @@ fun DownloadsScreen(navController: NavController) {
             result.onSuccess { items ->
                 downloads = items
                 loadError = null
-                // Restore the foreground service once when unfinished work is detected.
-                // This avoids repeatedly sending ACTION_INIT while the list is polling.
                 val hasPendingWork = items.any {
                     it.status == DownloadStatus.QUEUED ||
                         it.status == DownloadStatus.DOWNLOADING ||
@@ -108,8 +109,6 @@ fun DownloadsScreen(navController: NavController) {
                 if (!hasPendingWork) {
                     serviceRequestedForCurrentQueue = false
                 } else if (!serviceRequestedForCurrentQueue) {
-                    // Mark the attempt before dispatching so a temporary platform restriction
-                    // doesn't cause an ACTION_INIT request on every polling tick.
                     serviceRequestedForCurrentQueue = true
                     runCatching {
                         DownloadService.startForeground(context, OwlyDownloadService::class.java)
@@ -125,7 +124,7 @@ fun DownloadsScreen(navController: NavController) {
                 loadError = it.message ?: "Unable to read downloads"
             }
             isRefreshing = false
-            delay(1_200)
+            delay(1_500)
         }
     }
 
@@ -187,7 +186,12 @@ fun DownloadsScreen(navController: NavController) {
                                 OwlyDownloadManager.remove(context, item.id)
                             }
                         },
-                        onPlay = { openDownloadedItem(navController, item) }
+                        onPlay = { openDownloadedItem(navController, item) },
+                        onOpenPublicFile = { openPublicDownload(context, item.publicExportUri) },
+                        onRetryPublicExport = {
+                            OwlyDownloadManager.retryPublicExport(context, item)
+                            refreshToken++
+                        }
                     )
                 }
             }
@@ -255,7 +259,9 @@ private fun DownloadCard(
     onResume: () -> Unit,
     onRetry: () -> Unit,
     onRemove: () -> Unit,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onOpenPublicFile: () -> Unit,
+    onRetryPublicExport: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Card(
@@ -314,7 +320,46 @@ private fun DownloadCard(
                         }
                     }
                     DownloadStatus.COMPLETED -> {
-                        Text(Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, item.bytesDownloaded), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, item.bytesDownloaded),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant
+                            )
+                            when (item.publicExportState) {
+                                PublicExportState.NOT_AVAILABLE -> Text(
+                                    "Available offline in Owly. This stream is not a single MP4 file.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                PublicExportState.NOT_STARTED, PublicExportState.QUEUED -> Text(
+                                    "Preparing a copy in Downloads…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant
+                                )
+                                PublicExportState.COPYING -> Text(
+                                    "Saving a copy to Downloads…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.primary
+                                )
+                                PublicExportState.SAVED -> Text(
+                                    "Also saved in Downloads / Owly Movie",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                PublicExportState.FAILED -> Text(
+                                    item.publicExportError ?: "Could not save a copy to Downloads.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.error,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                     DownloadStatus.FAILED -> {
                         Text("The source could not be downloaded. You can retry or remove it.", style = MaterialTheme.typography.labelSmall, color = colors.error)
@@ -339,10 +384,32 @@ private fun DownloadCard(
                             }
                         }
                         DownloadStatus.COMPLETED -> {
-                            Button(onClick = onPlay, contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp)) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text("Play offline", fontSize = 12.sp)
+                            Button(
+                                onClick = onPlay,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Play", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            }
+                            when (item.publicExportState) {
+                                PublicExportState.SAVED -> OutlinedButton(
+                                    onClick = onOpenPublicFile,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Open file", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                }
+                                PublicExportState.FAILED -> OutlinedButton(
+                                    onClick = onRetryPublicExport,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Save again", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                }
+                                else -> Unit
                             }
                         }
                         DownloadStatus.FAILED -> {
@@ -388,6 +455,22 @@ private fun statusLabel(item: DownloadItem): String = when (item.status) {
     DownloadStatus.FAILED -> "Download failed (${item.failureReason})"
     DownloadStatus.REMOVING -> "Removing"
     DownloadStatus.RESTARTING -> "Restarting"
+}
+
+
+private fun openPublicDownload(context: android.content.Context, value: String?) {
+    if (value.isNullOrBlank()) return
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(Uri.parse(value), "video/mp4")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No video player is installed to open this file.", Toast.LENGTH_LONG).show()
+    } catch (error: Exception) {
+        Toast.makeText(context, error.message ?: "Could not open the saved video.", Toast.LENGTH_LONG).show()
+    }
 }
 
 private fun openDownloadedItem(navController: NavController, item: DownloadItem) {

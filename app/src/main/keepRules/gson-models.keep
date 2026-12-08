@@ -1,4 +1,2 @@
-# FavoriteManager persists Movie objects with Gson. Keep model names, fields,
-# constructors and generic metadata stable in optimized release builds.
 -keep class com.amir.movieapp.models.** { *; }
 -keepattributes Signature,*Annotation*

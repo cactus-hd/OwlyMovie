@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- Offline media lives in noBackupFilesDir. Exclude the Media3 download index too,
-         otherwise a restored database could point at cache files that were not restored. -->
     <exclude domain="database" path="exoplayer_internal.db" />
+    <exclude domain="database" path="androidx.work.workdb" />
+    <exclude domain="database" path="androidx.work.workdb-wal" />
+    <exclude domain="database" path="androidx.work.workdb-shm" />
+    <exclude domain="sharedpref" path="owly_public_exports.xml" />
 </full-backup-content>
