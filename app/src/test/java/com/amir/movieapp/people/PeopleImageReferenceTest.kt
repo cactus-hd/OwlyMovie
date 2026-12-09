@@ -70,8 +70,36 @@ class PeopleImageReferenceTest {
     }
 
     @Test
+    fun keepsMultipleCommonsPortraitsAsIndependentFallbackCandidates() {
+        assertEquals(
+            listOf("File:Actor_A.jpg", "File:Actor_B.jpg"),
+            PeopleRepository.commonsImageReferencesForTest(
+                "File:Actor_A.jpg|File:Actor_B.jpg|File:Actor_A.jpg|https://example.com/not-a-commons-image.jpg",
+                limit = 3
+            )
+        )
+    }
+
+    @Test
     fun rejectsNonCommonsImageUrls() {
         assertNull(PeopleRepository.commonsFileTitleForTest("https://example.com/image.jpg"))
         assertNull(PeopleRepository.commonsFileTitleForTest(""))
     }
+    @Test
+    fun searchesAdditionalLanguagesWhenThereAreFewerThanTwoImageCandidates() {
+        assertEquals(true, PeopleRepository.shouldLoadSecondaryPortraitSources(0, 5))
+        assertEquals(true, PeopleRepository.shouldLoadSecondaryPortraitSources(1, 5))
+    }
+
+    @Test
+    fun avoidsExtraLanguageRequestsWhenTwoImageCandidatesAlreadyExist() {
+        assertEquals(false, PeopleRepository.shouldLoadSecondaryPortraitSources(2, 12))
+        assertEquals(false, PeopleRepository.shouldLoadSecondaryPortraitSources(3, 12))
+    }
+
+    @Test
+    fun doesNotRequestFallbackWhenThereAreNoMoreWikipediaArticles() {
+        assertEquals(false, PeopleRepository.shouldLoadSecondaryPortraitSources(0, 2))
+    }
+
 }

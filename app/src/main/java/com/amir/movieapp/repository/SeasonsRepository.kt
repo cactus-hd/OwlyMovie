@@ -13,17 +13,22 @@ import org.json.JSONObject
 class SeasonsRepository : BaseRepository() {
     private val BASE_URL = "https://server-hi-speed-iran.info/api/season/by/serie"
 
-    suspend fun getSeasons(seriesId: Int): List<Season> {
+    suspend fun getSeasons(seriesId: Int): List<Season> = try {
+        getSeasonsStrict(seriesId)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    /** Strict variant for background release checks: network/API failures must not look like
+     * a successful empty season list, otherwise reminders could lose their baseline. */
+    suspend fun getSeasonsStrict(seriesId: Int): List<Season> {
+        require(seriesId > 0) { "Invalid series id" }
         return withContext(Dispatchers.IO) {
-            try {
-                val url = "$BASE_URL/$seriesId/$API_KEY/"
-                val jsonData = executeRequest(url) { Request.Builder().url(it).build() }
-                parseSeasons(jsonData)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                emptyList()
-            }
+            val url = "$BASE_URL/$seriesId/$API_KEY/"
+            val jsonData = executeRequest(url) { Request.Builder().url(it).build() }
+            parseSeasons(jsonData)
         }
     }
 

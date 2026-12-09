@@ -2,7 +2,12 @@ package com.amir.movieapp.people
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,6 +34,14 @@ class PeopleRepository {
         .callTimeout(16, TimeUnit.SECONDS)
         .build()
 
+    // Image metadata is optional enrichment. Shorter deadlines keep a slow Wikipedia
+    // language host from holding the whole Cast & Crew screen behind the main metadata.
+    private val imageMetadataClient = client.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+
     private data class CacheEntry<T>(val value: T, val savedAt: Long = System.currentTimeMillis())
 
     private val titleIdCache = ConcurrentHashMap<String, CacheEntry<WikidataTitleCandidate>>()
@@ -36,8 +49,16 @@ class PeopleRepository {
     private val personCache = ConcurrentHashMap<String, CacheEntry<PersonProfile>>()
     private val filmographyCache = ConcurrentHashMap<String, CacheEntry<List<FilmographyItem>>>()
     private val collaboratorCache = ConcurrentHashMap<String, CacheEntry<List<PersonCredit>>>()
+    // Repository-wide limits prevent concurrent title/profile screens from multiplying
+    // Wikimedia traffic beyond the intended request budget.
+    private val commonsRequestSemaphore = Semaphore(3)
+    private val wikipediaHostSemaphore = Semaphore(4)
     private val commonsImageCache = ConcurrentHashMap<String, CacheEntry<String>>()
     private val wikipediaImageCache = ConcurrentHashMap<String, CacheEntry<String>>()
+    // Cache confirmed image misses briefly. This prevents opening a person page from
+    // re-querying the same language pages over and over, while still allowing later retry.
+    private val commonsImageMissCache = ConcurrentHashMap<String, CacheEntry<Boolean>>()
+    private val wikipediaImageMissCache = ConcurrentHashMap<String, CacheEntry<Boolean>>()
 
     // Rate limits are host-specific. A 429 from WDQS must not suppress the
     // independent Wikipedia/Commons image fallback requests.
@@ -64,7 +85,7 @@ class PeopleRepository {
                     ?: return@withContext null
 
                 creditsCache[candidate.wikidataId]
-                    ?.takeIf { !it.isExpired(METADATA_CACHE_TTL) }
+                    ?.takeIf { !it.isExpired(creditsCacheTtl(it.value)) }
                     ?.value
                     ?: fetchCredits(candidate)?.also {
                         creditsCache[candidate.wikidataId] = CacheEntry(it)
@@ -77,33 +98,184 @@ class PeopleRepository {
         }
     }
 
+    /**
+     * Resolve the fast portrait tier after the credit list is already visible. Commons P18
+     * and the first preferred Wikipedia sitelink are batched and fetched concurrently.
+     */
+    suspend fun resolvePrimaryTitlePortraits(credits: TitleCredits): TitleCredits {
+        // Resolve the cards users see first, not every credit row at once. This makes the
+        // first Cast row responsive even for a large ensemble cast and many language links.
+        val priorityPeople = credits.cast.take(8) + credits.crew.take(4)
+        val people = resolveCreditPortraitBatch(
+            people = priorityPeople,
+            width = 480,
+            articleStart = 0,
+            articleLimit = 1,
+            includeCommons = true,
+            keepFallbackPending = true
+        )
+        val byKey = people.associateBy { "${it.wikidataId}_${it.role}" }
+        val updated = credits.copy(
+            cast = credits.cast.map { byKey["${it.wikidataId}_${it.role}"] ?: it },
+            crew = credits.crew.map { byKey["${it.wikidataId}_${it.role}"] ?: it }
+        )
+        creditsCache[credits.wikidataId] = CacheEntry(updated)
+        return updated
+    }
+
+    /**
+     * Resolve the remaining visible and off-screen portraits after the first visible set
+     * has been published. Use several language sitelinks for resilience, while keeping the
+     * request fan-out bounded so a large cast cannot stall the UI or overwhelm Wikimedia.
+     */
+    suspend fun resolveFallbackTitlePortraits(credits: TitleCredits): TitleCredits {
+        val peopleNeedingBackup = (credits.cast + credits.crew).filter { person ->
+            val candidates = (listOfNotNull(person.imageUrl, person.fallbackImageUrl) + person.alternativeImageUrls)
+                .filter(String::isNotBlank)
+                .distinct()
+            candidates.size < 2 || person.portraitResolutionPending
+        }
+        val people = resolveCreditPortraitBatch(
+            people = peopleNeedingBackup,
+            width = 480,
+            // The primary pass has already queried the first preferred sitelink. Start
+            // after it so this pass discovers genuinely independent language sources.
+            articleStart = 1,
+            articleLimit = 8,
+            includeCommons = true,
+            keepFallbackPending = false
+        )
+        val byKey = people.associateBy { "${it.wikidataId}_${it.role}" }
+        val updated = credits.copy(
+            cast = credits.cast.map { byKey["${it.wikidataId}_${it.role}"] ?: it },
+            crew = credits.crew.map { byKey["${it.wikidataId}_${it.role}"] ?: it }
+        )
+        creditsCache[credits.wikidataId] = CacheEntry(updated)
+        return updated
+    }
+
+    private suspend fun resolveCreditPortraitBatch(
+        people: List<PersonCredit>,
+        width: Int,
+        articleStart: Int,
+        articleLimit: Int,
+        includeCommons: Boolean,
+        keepFallbackPending: Boolean
+    ): List<PersonCredit> = coroutineScope {
+        if (people.isEmpty()) return@coroutineScope emptyList()
+        val selectedArticles = people.associateWith { person ->
+            person.wikipediaArticleUrls.drop(articleStart).take(articleLimit)
+        }
+        val allCommons = if (includeCommons) people.flatMap { it.commonsImageReferences }.distinct() else emptyList()
+        val allArticles = selectedArticles.values.flatten().distinct()
+        val commonsDeferred = async(Dispatchers.IO) {
+            if (allCommons.isEmpty()) emptyMap()
+            else try {
+                resolveCommonsImages(allCommons, width)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+        val wikipediaDeferred = async(Dispatchers.IO) {
+            if (allArticles.isEmpty()) emptyMap()
+            else try {
+                resolveWikipediaThumbnails(allArticles, width)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+        val commonsImages = commonsDeferred.await()
+        val wikipediaImages = wikipediaDeferred.await()
+
+        people.map { person ->
+            val resolvedCommons = if (includeCommons) {
+                person.commonsImageReferences.mapNotNull { ref -> resolveCommonsImage(ref, commonsImages, width) }
+            } else emptyList()
+            val resolvedWikipedia = selectedArticles[person].orEmpty().mapNotNull { article ->
+                resolvedWikipediaThumbnail(article, wikipediaImages, width)
+            }
+            val existing = listOfNotNull(person.imageUrl, person.fallbackImageUrl) + person.alternativeImageUrls
+            val candidates = (resolvedCommons + resolvedWikipedia + existing).filter(String::isNotBlank).distinct()
+            val stillHasFallbackSources = keepFallbackPending && person.wikipediaArticleUrls.size > articleStart + articleLimit
+            person.copy(
+                imageUrl = candidates.firstOrNull(),
+                fallbackImageUrl = candidates.getOrNull(1),
+                alternativeImageUrls = candidates.drop(2),
+                portraitResolutionPending = stillHasFallbackSources
+            )
+        }
+    }
+
+    private fun cachedPortraitCandidates(
+        commonsReferences: List<String>,
+        articleReferences: List<String>,
+        width: Int
+    ): List<String> = (
+        commonsReferences.mapNotNull { resolveCommonsImage(it, width = width) } +
+            articleReferences.mapNotNull { resolvedWikipediaThumbnail(it, emptyMap(), width) }
+        ).filter(String::isNotBlank).distinct()
+
     suspend fun getPersonPage(wikidataId: String, role: String): PersonPageData? {
         val safeId = wikidataId.trim().uppercase()
         if (!WIKIDATA_ID.matches(safeId)) return null
 
         return withContext(Dispatchers.IO) {
             try {
-                val profile = personCache[safeId]
-                    ?.takeIf { !it.isExpired(METADATA_CACHE_TTL) }
-                    ?.value
-                    ?: fetchPerson(safeId)?.also { personCache[safeId] = CacheEntry(it) }
-                    ?: return@withContext null
+                // Profile facts, filmography and collaborators are independent queries.
+                // Fetch them concurrently instead of making each section wait for the
+                // entire network latency of the preceding section.
+                coroutineScope {
+                    val normalizedRole = normalizeRole(role)
+                    val collaboratorKey = "${safeId}_$normalizedRole"
 
-                val filmography = filmographyCache[safeId]
-                    ?.takeIf { !it.isExpired(METADATA_CACHE_TTL) }
-                    ?.value
-                    ?: (fetchFilmography(safeId)?.also { filmographyCache[safeId] = CacheEntry(it) } ?: emptyList())
+                    val profileDeferred = async(Dispatchers.IO) {
+                        try {
+                            personCache[safeId]
+                                ?.takeIf { !it.isExpired(personCacheTtl(it.value)) }
+                                ?.value
+                                ?: fetchPerson(safeId)?.also { personCache[safeId] = CacheEntry(it) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    val filmographyDeferred = async(Dispatchers.IO) {
+                        try {
+                            filmographyCache[safeId]
+                                ?.takeIf { !it.isExpired(if (it.value.any { work -> work.posterUrl.isNullOrBlank() }) IMAGE_MISS_CACHE_TTL else METADATA_CACHE_TTL) }
+                                ?.value
+                                ?: (fetchFilmography(safeId)?.also { filmographyCache[safeId] = CacheEntry(it) } ?: emptyList())
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    val collaboratorsDeferred = async(Dispatchers.IO) {
+                        try {
+                            collaboratorCache[collaboratorKey]
+                                ?.takeIf { !it.isExpired(if (it.value.any { person -> person.imageUrl.isNullOrBlank() }) IMAGE_MISS_CACHE_TTL else METADATA_CACHE_TTL) }
+                                ?.value
+                                ?: (fetchCollaborators(safeId, normalizedRole)?.also {
+                                    collaboratorCache[collaboratorKey] = CacheEntry(it)
+                                } ?: emptyList())
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
 
-                val normalizedRole = normalizeRole(role)
-                val collaboratorKey = "${safeId}_$normalizedRole"
-                val collaborators = collaboratorCache[collaboratorKey]
-                    ?.takeIf { !it.isExpired(METADATA_CACHE_TTL) }
-                    ?.value
-                    ?: (fetchCollaborators(safeId, normalizedRole)?.also {
-                        collaboratorCache[collaboratorKey] = CacheEntry(it)
-                    } ?: emptyList())
-
-                PersonPageData(profile, filmography, collaborators)
+                    val profile = profileDeferred.await()
+                    val filmography = filmographyDeferred.await()
+                    val collaborators = collaboratorsDeferred.await()
+                    profile?.let { PersonPageData(it, filmography, collaborators) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -111,6 +283,38 @@ class PeopleRepository {
             }
         }
     }
+
+    /** Clear potentially stale image metadata when the user explicitly retries a title. */
+    fun invalidateTitleCredits(title: String, year: Int, contentType: String) {
+        val cleanTitle = cleanCatalogueTitle(title)
+        val key = "${normalizeContentType(contentType)}_${normalizeTitle(cleanTitle)}_$year"
+        titleIdCache.remove(key)?.value?.wikidataId?.let(creditsCache::remove)
+        clearImageCaches()
+    }
+
+    fun invalidatePersonPage(wikidataId: String) {
+        val safeId = wikidataId.trim().uppercase()
+        if (!WIKIDATA_ID.matches(safeId)) return
+        personCache.remove(safeId)
+        filmographyCache.remove(safeId)
+        collaboratorCache.keys.removeAll { it.startsWith("${safeId}_") }
+        clearImageCaches()
+    }
+
+    private fun clearImageCaches() {
+        // Explicit user retry must re-resolve both confirmed misses and formerly valid
+        // URLs, because a Commons file can be renamed or removed after metadata caching.
+        commonsImageMissCache.clear()
+        wikipediaImageMissCache.clear()
+        commonsImageCache.clear()
+        wikipediaImageCache.clear()
+    }
+
+    private fun creditsCacheTtl(credits: TitleCredits): Long =
+        if ((credits.cast + credits.crew).any { it.imageUrl.isNullOrBlank() }) IMAGE_MISS_CACHE_TTL else METADATA_CACHE_TTL
+
+    private fun personCacheTtl(person: PersonProfile): Long =
+        if (person.imageUrl.isNullOrBlank()) IMAGE_MISS_CACHE_TTL else METADATA_CACHE_TTL
 
     private fun resolveWikidataTitle(
         title: String,
@@ -259,10 +463,12 @@ class PeopleRepository {
         }.distinctBy { it.wikidataId }
     }
 
-    private fun fetchCredits(candidate: WikidataTitleCandidate): TitleCredits? {
+    private suspend fun fetchCredits(candidate: WikidataTitleCandidate): TitleCredits? {
         if (!WIKIDATA_ID.matches(candidate.wikidataId)) return null
         val query = """
-            SELECT ?person ?personLabel ?personDescription ?imdb ?img ?article ?role WHERE {
+            SELECT ?person ?personLabel ?personDescription (SAMPLE(?imdb) AS ?imdb) ?role
+                   (GROUP_CONCAT(DISTINCT STR(?img); separator="|") AS ?images)
+                   (GROUP_CONCAT(DISTINCT STR(?article); separator="|") AS ?articles) WHERE {
               VALUES ?film { wd:${candidate.wikidataId} }
               { ?film wdt:P161 ?person . BIND("cast" AS ?role) }
               UNION { ?film wdt:P57 ?person . BIND("director" AS ?role) }
@@ -275,21 +481,50 @@ class PeopleRepository {
               UNION { ?film wdt:P2515 ?person . BIND("costume designer" AS ?role) }
               OPTIONAL { ?person wdt:P345 ?imdb }
               OPTIONAL { ?person wdt:P18 ?img }
-              OPTIONAL { ?article schema:about ?person ; schema:isPartOf <https://en.wikipedia.org/> . }
+              OPTIONAL {
+                ?article schema:about ?person ; schema:isPartOf ?wiki .
+                VALUES ?wiki {
+                  <https://en.wikipedia.org/> <https://fa.wikipedia.org/>
+                  <https://es.wikipedia.org/> <https://fr.wikipedia.org/>
+                  <https://de.wikipedia.org/> <https://it.wikipedia.org/>
+                  <https://pt.wikipedia.org/> <https://ru.wikipedia.org/>
+                  <https://ja.wikipedia.org/> <https://zh.wikipedia.org/>
+                  <https://ar.wikipedia.org/> <https://nl.wikipedia.org/>
+                  <https://pl.wikipedia.org/> <https://sv.wikipedia.org/> <https://tr.wikipedia.org/>
+                  <https://ko.wikipedia.org/> <https://uk.wikipedia.org/> <https://he.wikipedia.org/>
+                  <https://id.wikipedia.org/> <https://cs.wikipedia.org/> <https://da.wikipedia.org/>
+                  <https://no.wikipedia.org/> <https://fi.wikipedia.org/> <https://hu.wikipedia.org/>
+                  <https://el.wikipedia.org/> <https://th.wikipedia.org/> <https://vi.wikipedia.org/>
+                }
+              }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
-            LIMIT 120
+            GROUP BY ?person ?personLabel ?personDescription ?role
+            ORDER BY ?role ?personLabel
+            LIMIT 200
         """.trimIndent()
-        val bindings = sparqlBindings(query) ?: return null
-        // P18 is a Commons file reference, not a guaranteed direct image URL. Resolve it
-        // through MediaWiki imageinfo so Coil receives the actual upload.wikimedia.org
-        // thumbnail URL rather than a Special:FilePath redirect.
-        val imageUrls = resolveCommonsImages(bindings.mapNotNull { it.value("img") }, 480)
-        val wikipediaImages = resolveWikipediaThumbnails(bindings.mapNotNull { it.value("article") }, 480)
+        val rawBindings = sparqlBindings(query) ?: return null
+        // Keep only the credits the UI can actually render before resolving images.
+        // This avoids dozens of wasted Wikimedia requests for rows discarded below.
+        val bindings = rawBindings.filter { it.value("role") == "cast" }.take(30) +
+            rawBindings.filter { it.value("role") != "cast" }.take(28)
+        if (bindings.isEmpty()) return null
+        // Do not hold the Cast & Crew screen behind Wikimedia image metadata. Return the
+        // verified credits immediately with any already-cached portraits; the ViewModel
+        // resolves the primary portraits and fallback sources in separate background phases.
         val people = bindings.mapNotNull { row ->
-            val commonsImage = resolveCommonsImage(row.value("img"), imageUrls)
-            val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
-            row.toCredit(imageUrl = commonsImage ?: wikipediaImage, fallbackImageUrl = if (commonsImage != null) wikipediaImage else null)
+            val imageReferences = commonsImageReferences(row.value("images"), limit = 3)
+            val articleReferences = articleUrls(row.value("articles"), limit = 20)
+            val cachedCandidates = cachedPortraitCandidates(imageReferences, articleReferences.take(1), 480)
+            row.toCredit(
+                imageUrl = cachedCandidates.firstOrNull(),
+                fallbackImageUrl = cachedCandidates.getOrNull(1),
+                alternativeImageUrls = cachedCandidates.drop(2)
+            )?.copy(
+                commonsImageReferences = imageReferences,
+                wikipediaArticleUrls = articleReferences,
+                portraitResolutionPending = imageReferences.isNotEmpty() || articleReferences.isNotEmpty()
+            )
         }
         if (people.isEmpty()) return null
 
@@ -304,63 +539,109 @@ class PeopleRepository {
         ).takeIf { it.cast.isNotEmpty() || it.crew.isNotEmpty() }
     }
 
-    private fun fetchPerson(wikidataId: String): PersonProfile? {
+    private suspend fun fetchPerson(wikidataId: String): PersonProfile? {
         val query = """
-            SELECT ?personLabel ?personDescription ?imdb ?img ?birth ?death ?site ?article WHERE {
+            SELECT (SAMPLE(?personLabel) AS ?personLabel)
+                   (SAMPLE(?personDescription) AS ?personDescription)
+                   (SAMPLE(?imdb) AS ?imdb)
+                   (GROUP_CONCAT(DISTINCT STR(?img); separator="|") AS ?images)
+                   (SAMPLE(?birth) AS ?birth)
+                   (SAMPLE(?death) AS ?death)
+                   (SAMPLE(?site) AS ?site)
+                   (GROUP_CONCAT(DISTINCT STR(?article); separator="|") AS ?articles) WHERE {
               VALUES ?person { wd:$wikidataId }
               OPTIONAL { ?person wdt:P345 ?imdb }
               OPTIONAL { ?person wdt:P18 ?img }
               OPTIONAL { ?person wdt:P569 ?birth }
               OPTIONAL { ?person wdt:P570 ?death }
               OPTIONAL { ?person wdt:P856 ?site }
-              OPTIONAL { ?article schema:about ?person ; schema:isPartOf <https://en.wikipedia.org/> . }
+              OPTIONAL {
+                ?article schema:about ?person ; schema:isPartOf ?wiki .
+                VALUES ?wiki {
+                  <https://en.wikipedia.org/> <https://fa.wikipedia.org/>
+                  <https://es.wikipedia.org/> <https://fr.wikipedia.org/>
+                  <https://de.wikipedia.org/> <https://it.wikipedia.org/>
+                  <https://pt.wikipedia.org/> <https://ru.wikipedia.org/>
+                  <https://ja.wikipedia.org/> <https://zh.wikipedia.org/>
+                  <https://ar.wikipedia.org/> <https://nl.wikipedia.org/>
+                  <https://pl.wikipedia.org/> <https://sv.wikipedia.org/> <https://tr.wikipedia.org/>
+                  <https://ko.wikipedia.org/> <https://uk.wikipedia.org/> <https://he.wikipedia.org/>
+                  <https://id.wikipedia.org/> <https://cs.wikipedia.org/> <https://da.wikipedia.org/>
+                  <https://no.wikipedia.org/> <https://fi.wikipedia.org/> <https://hu.wikipedia.org/>
+                  <https://el.wikipedia.org/> <https://th.wikipedia.org/> <https://vi.wikipedia.org/>
+                }
+              }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
+            GROUP BY ?person
             LIMIT 1
         """.trimIndent()
         val row = sparqlBindings(query)?.firstOrNull() ?: return null
         val name = row.value("personLabel")?.takeIf { it.isNotBlank() && it != wikidataId } ?: return null
-        val articleUrl = row.value("article")
-        val wikiTitle = wikipediaPageTitle(articleUrl)
-        val wiki = wikiTitle?.let { fetchWikipediaSummary(it) }
-        val profileImageMap = resolveCommonsImages(listOfNotNull(row.value("img")), 700)
-        val commonsImage = resolveCommonsImage(row.value("img"), profileImageMap)
+        val articles = articleUrls(row.value("articles"), limit = 20)
+        val imageRefs = commonsImageReferences(row.value("images"), limit = 3)
+        val primaryArticles = articles.take(2)
+        val (profileImageMap, primaryWikiImages) = coroutineScope {
+            val commons = async(Dispatchers.IO) {
+                runCatching { resolveCommonsImages(imageRefs, 700) }.getOrDefault(emptyMap())
+            }
+            val wikipedia = async(Dispatchers.IO) {
+                runCatching { resolveWikipediaThumbnails(primaryArticles, 700) }.getOrDefault(emptyMap())
+            }
+            commons.await() to wikipedia.await()
+        }
+        val commonsCandidates = imageRefs.mapNotNull { imageRef ->
+            resolveCommonsImage(imageRef, profileImageMap, width = 700)
+        }.distinct()
+        val primaryWikiCandidates = primaryArticles.mapNotNull { article ->
+            resolvedWikipediaThumbnail(article, primaryWikiImages, width = 700)
+        }.distinct()
+        val firstPassCandidates = (commonsCandidates + primaryWikiCandidates).distinct()
+        val secondaryArticles = if (shouldLoadSecondaryPortraitSources(firstPassCandidates.size, articles.size)) articles.drop(2).take(8) else emptyList()
+        val secondaryWikiImages = if (secondaryArticles.isNotEmpty()) {
+            runCatching { resolveWikipediaThumbnails(secondaryArticles, 700) }.getOrDefault(emptyMap())
+        } else emptyMap()
+        val secondaryWikiCandidates = secondaryArticles.mapNotNull { article ->
+            resolvedWikipediaThumbnail(article, secondaryWikiImages, width = 700)
+        }
+        val mergedWikiImages = primaryWikiImages + secondaryWikiImages
+        val selectedWikiArticle = (primaryArticles + secondaryArticles).firstOrNull { article ->
+            resolvedWikipediaThumbnail(article, mergedWikiImages, width = 700) != null
+        } ?: articles.firstOrNull()
+        val wiki = selectedWikiArticle?.let(::wikipediaPageRef)?.let { ref ->
+            withContext(Dispatchers.IO) { fetchWikipediaSummary(ref.host, ref.title) }
+        }
         val summaryThumbnail = normalizeWikimediaImageUrl(
             wiki?.optJSONObject("thumbnail")?.optString("source")
         )
-        val wikipediaThumbnail = summaryThumbnail ?: resolvedWikipediaThumbnail(
-            articleUrl,
-            resolveWikipediaThumbnails(listOfNotNull(articleUrl), 700)
-        )
-        val image = commonsImage ?: wikipediaThumbnail
-
+        val allImageCandidates = (firstPassCandidates + secondaryWikiCandidates + listOfNotNull(summaryThumbnail)).distinct()
+        val selectedCommonsRef = imageRefs.firstOrNull { imageRef ->
+            resolveCommonsImage(imageRef, profileImageMap, width = 700) != null
+        }
         return PersonProfile(
             wikidataId = wikidataId,
             name = name,
             description = row.value("personDescription"),
-            // Prefer a canonical Commons thumbnail; fall back to the English Wikipedia
-            // page thumbnail when Wikidata has no usable Commons image.
-            imageUrl = image,
-            fallbackImageUrl = if (commonsImage != null) wikipediaThumbnail else null,
+            imageUrl = allImageCandidates.firstOrNull(),
+            fallbackImageUrl = allImageCandidates.getOrNull(1),
             born = row.value("birth")?.take(10),
             died = row.value("death")?.take(10),
             imdbId = row.value("imdb")?.takeIf(IMDB_NAME_ID::matches),
             officialSite = row.value("site")?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
             wikipediaUrl = wiki?.optJSONObject("content_urls")?.optJSONObject("desktop")?.optString("page")
-                ?.takeIf(String::isNotBlank) ?: articleUrl,
+                ?.takeIf(String::isNotBlank) ?: selectedWikiArticle,
             biography = wiki?.optString("extract")?.takeIf(String::isNotBlank),
-            imageSourceUrl = if (commonsImage != null) {
-                commonsFilePage(row.value("img"))
-            } else if (wikipediaThumbnail != null) {
-                wiki?.optJSONObject("content_urls")?.optJSONObject("desktop")?.optString("page")
-                    ?.takeIf { it.startsWith("https://en.wikipedia.org/") }
-            } else null
+            imageSourceUrl = selectedCommonsRef?.let(::commonsFilePage) ?: selectedWikiArticle,
+            alternativeImageUrls = allImageCandidates.drop(2)
         )
     }
 
-    private fun fetchFilmography(wikidataId: String): List<FilmographyItem>? {
+    private suspend fun fetchFilmography(wikidataId: String): List<FilmographyItem>? {
         val query = """
-            SELECT DISTINCT ?work ?workLabel ?workDate ?imdb ?image ?article ?role ?contentType WHERE {
+            SELECT ?work ?workLabel ?imdb ?role ?contentType
+                   (SAMPLE(?dateValue) AS ?workDate)
+                   (SAMPLE(?image) AS ?image)
+                   (GROUP_CONCAT(DISTINCT STR(?article); separator="|") AS ?articles) WHERE {
               { ?work wdt:P161 wd:$wikidataId . BIND("Actor" AS ?role) }
               UNION { ?work wdt:P57 wd:$wikidataId . BIND("Director" AS ?role) }
               UNION { ?work wdt:P58 wd:$wikidataId . BIND("Writer" AS ?role) }
@@ -380,8 +661,23 @@ class PeopleRepository {
               OPTIONAL { ?work wdt:P571 ?inception }
               OPTIONAL { ?work wdt:P345 ?imdb }
               OPTIONAL { ?work wdt:P18 ?image }
-              OPTIONAL { ?article schema:about ?work ; schema:isPartOf <https://en.wikipedia.org/> . }
-              BIND(COALESCE(?releaseDate, ?startDate, ?inception) AS ?workDate)
+              OPTIONAL {
+                ?article schema:about ?work ; schema:isPartOf ?wiki .
+                VALUES ?wiki {
+                  <https://en.wikipedia.org/> <https://fa.wikipedia.org/>
+                  <https://es.wikipedia.org/> <https://fr.wikipedia.org/>
+                  <https://de.wikipedia.org/> <https://it.wikipedia.org/>
+                  <https://pt.wikipedia.org/> <https://ru.wikipedia.org/>
+                  <https://ja.wikipedia.org/> <https://zh.wikipedia.org/>
+                  <https://ar.wikipedia.org/> <https://nl.wikipedia.org/>
+                  <https://pl.wikipedia.org/> <https://sv.wikipedia.org/> <https://tr.wikipedia.org/>
+                  <https://ko.wikipedia.org/> <https://uk.wikipedia.org/> <https://he.wikipedia.org/>
+                  <https://id.wikipedia.org/> <https://cs.wikipedia.org/> <https://da.wikipedia.org/>
+                  <https://no.wikipedia.org/> <https://fi.wikipedia.org/> <https://hu.wikipedia.org/>
+                  <https://el.wikipedia.org/> <https://th.wikipedia.org/> <https://vi.wikipedia.org/>
+                }
+              }
+              BIND(COALESCE(?releaseDate, ?startDate, ?inception) AS ?dateValue)
               BIND(
                 IF(
                   EXISTS { ?work wdt:P31/wdt:P279* wd:Q5398426 },
@@ -391,19 +687,38 @@ class PeopleRepository {
               )
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
+            GROUP BY ?work ?workLabel ?imdb ?role ?contentType
             ORDER BY DESC(?workDate)
             LIMIT 50
         """.trimIndent()
         val bindings = sparqlBindings(query) ?: return null
-        val imageUrls = resolveCommonsImages(bindings.mapNotNull { it.value("image") }, 360)
-        val wikipediaImages = resolveWikipediaThumbnails(bindings.mapNotNull { it.value("article") }, 360)
-        return bindings.mapNotNull { row ->
-            val name = row.value("workLabel")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val workImdbId = row.value("imdb")?.takeIf(IMDB_TITLE_ID::matches)
+        val (imageUrls, wikipediaImages) = coroutineScope {
+            val commons = async(Dispatchers.IO) {
+                runCatching { resolveCommonsImages(bindings.mapNotNull { it.value("image") }, 360) }
+                    .getOrDefault(emptyMap())
+            }
+            val wikipedia = async(Dispatchers.IO) {
+                runCatching { resolveWikipediaThumbnails(bindings.flatMap { articleUrls(it.value("articles")) }, 360) }
+                    .getOrDefault(emptyMap())
+            }
+            commons.await() to wikipedia.await()
+        }
+        return bindings.groupBy { it.value("work").orEmpty() }.values.mapNotNull { workRows ->
+            val row = workRows.first()
+            val name = workRows.firstNotNullOfOrNull { it.value("workLabel")?.takeIf(String::isNotBlank) }
+                ?: return@mapNotNull null
+            val workImdbId = workRows.firstNotNullOfOrNull { it.value("imdb")?.takeIf(IMDB_TITLE_ID::matches) }
             val id = workImdbId ?: row.value("work")?.substringAfterLast('/') ?: return@mapNotNull null
-            val year = parseWikidataYear(row.value("workDate"))
-            val commonsImage = resolveCommonsImage(row.value("image"), imageUrls)
-            val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
+            val year = workRows.firstNotNullOfOrNull { parseWikidataYear(it.value("workDate")) }
+            val commonsImage = workRows.asSequence()
+                .mapNotNull { resolveCommonsImage(it.value("image"), imageUrls) }
+                .firstOrNull()
+            val wikipediaImage = articleUrls(row.value("articles"))
+                .asSequence()
+                .mapNotNull { resolvedWikipediaThumbnail(it, wikipediaImages, width = 360) }
+                .firstOrNull()
+            val commonsFile = row.value("image")
+            val article = articleUrls(row.value("articles")).firstOrNull()
             FilmographyItem(
                 id = id,
                 title = name,
@@ -412,13 +727,13 @@ class PeopleRepository {
                 contentType = row.value("contentType") ?: "movie",
                 posterUrl = commonsImage ?: wikipediaImage,
                 posterFallbackUrl = wikipediaImage.takeIf { commonsImage != null && it != commonsImage },
-                posterSourceUrl = if (commonsImage != null) commonsFilePage(row.value("image")) else row.value("article"),
+                posterSourceUrl = if (commonsImage != null) commonsFilePage(commonsFile) else article,
                 description = null
             )
-        }.distinctBy { it.id }.take(40)
+        }.take(40)
     }
 
-    private fun fetchCollaborators(wikidataId: String, role: String): List<PersonCredit>? {
+    private suspend fun fetchCollaborators(wikidataId: String, role: String): List<PersonCredit>? {
         val relation = when (normalizeRole(role)) {
             "director" -> "?work wdt:P57 wd:$wikidataId ; wdt:P161 ?collaborator ."
             "writer" -> "?work wdt:P58 wd:$wikidataId ; wdt:P161 ?collaborator ."
@@ -431,36 +746,89 @@ class PeopleRepository {
             else -> "?work wdt:P161 wd:$wikidataId ; wdt:P161 ?collaborator ."
         }
         val query = """
-            SELECT ?collaborator ?collaboratorLabel ?collaboratorDescription ?imdb ?img ?article (COUNT(DISTINCT ?work) AS ?sharedWorks) WHERE {
+            SELECT ?collaborator ?collaboratorLabel ?collaboratorDescription (SAMPLE(?imdb) AS ?imdb)
+                   (COUNT(DISTINCT ?work) AS ?sharedWorks)
+                   (GROUP_CONCAT(DISTINCT STR(?img); separator="|") AS ?images)
+                   (GROUP_CONCAT(DISTINCT STR(?article); separator="|") AS ?articles) WHERE {
               $relation
               FILTER(?collaborator != wd:$wikidataId)
               OPTIONAL { ?collaborator wdt:P345 ?imdb }
               OPTIONAL { ?collaborator wdt:P18 ?img }
-              OPTIONAL { ?article schema:about ?collaborator ; schema:isPartOf <https://en.wikipedia.org/> . }
+              OPTIONAL {
+                ?article schema:about ?collaborator ; schema:isPartOf ?wiki .
+                VALUES ?wiki {
+                  <https://en.wikipedia.org/> <https://fa.wikipedia.org/>
+                  <https://es.wikipedia.org/> <https://fr.wikipedia.org/>
+                  <https://de.wikipedia.org/> <https://it.wikipedia.org/>
+                  <https://pt.wikipedia.org/> <https://ru.wikipedia.org/>
+                  <https://ja.wikipedia.org/> <https://zh.wikipedia.org/>
+                  <https://ar.wikipedia.org/> <https://nl.wikipedia.org/>
+                  <https://pl.wikipedia.org/> <https://sv.wikipedia.org/> <https://tr.wikipedia.org/>
+                  <https://ko.wikipedia.org/> <https://uk.wikipedia.org/> <https://he.wikipedia.org/>
+                  <https://id.wikipedia.org/> <https://cs.wikipedia.org/> <https://da.wikipedia.org/>
+                  <https://no.wikipedia.org/> <https://fi.wikipedia.org/> <https://hu.wikipedia.org/>
+                  <https://el.wikipedia.org/> <https://th.wikipedia.org/> <https://vi.wikipedia.org/>
+                }
+              }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
-            GROUP BY ?collaborator ?collaboratorLabel ?collaboratorDescription ?imdb ?img ?article
+            GROUP BY ?collaborator ?collaboratorLabel ?collaboratorDescription
             ORDER BY DESC(?sharedWorks)
             LIMIT 12
         """.trimIndent()
         val bindings = sparqlBindings(query) ?: return null
-        val imageUrls = resolveCommonsImages(bindings.mapNotNull { it.value("img") }, 420)
-        val wikipediaImages = resolveWikipediaThumbnails(bindings.mapNotNull { it.value("article") }, 420)
+        val articlesByCollaborator = bindings.associateWith { articleUrls(it.value("articles"), limit = 20) }
+        val imageRefsByCollaborator = bindings.associateWith { commonsImageReferences(it.value("images"), limit = 3) }
+        val allCommonsRefs = imageRefsByCollaborator.values.flatten().distinct()
+        val primaryArticleUrls = articlesByCollaborator.values.flatMap { it.take(2) }.distinct()
+        val (imageUrls, primaryWikipediaImages) = coroutineScope {
+            val commons = async(Dispatchers.IO) {
+                runCatching { resolveCommonsImages(allCommonsRefs, 420) }.getOrDefault(emptyMap())
+            }
+            val wikipedia = async(Dispatchers.IO) {
+                runCatching { resolveWikipediaThumbnails(primaryArticleUrls, 420) }.getOrDefault(emptyMap())
+            }
+            commons.await() to wikipedia.await()
+        }
+        fun initialCollaboratorImages(row: JSONObject): List<String> {
+            val commonsCandidates = imageRefsByCollaborator[row].orEmpty().mapNotNull { imageRef ->
+                resolveCommonsImage(imageRef, imageUrls, width = 420)
+            }
+            val wikiCandidates = articlesByCollaborator[row].orEmpty().take(2).mapNotNull { article ->
+                resolvedWikipediaThumbnail(article, primaryWikipediaImages, width = 420)
+            }
+            return (commonsCandidates + wikiCandidates).distinct()
+        }
+        val collaboratorsNeedingFallback = bindings.filter { row ->
+            shouldLoadSecondaryPortraitSources(initialCollaboratorImages(row).size, articlesByCollaborator[row].orEmpty().size)
+        }
+        val fallbackArticleUrls = collaboratorsNeedingFallback
+            .flatMap { articlesByCollaborator[it].orEmpty().drop(2).take(8) }
+            .distinct()
+        val fallbackWikipediaImages = if (fallbackArticleUrls.isNotEmpty()) {
+            runCatching { resolveWikipediaThumbnails(fallbackArticleUrls, 420) }.getOrDefault(emptyMap())
+        } else emptyMap()
         return bindings.mapNotNull { row ->
-            val commonsImage = resolveCommonsImage(row.value("img"), imageUrls)
-            val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
+            val initial = initialCollaboratorImages(row)
+            val fallback = if (initial.size < 2) {
+                articlesByCollaborator[row].orEmpty().drop(2).take(8).mapNotNull { article ->
+                    resolvedWikipediaThumbnail(article, fallbackWikipediaImages, width = 420)
+                }
+            } else emptyList()
+            val imageCandidates = (initial + fallback).distinct()
             row.toCredit(
                 defaultRole = "cast",
-                imageUrl = commonsImage ?: wikipediaImage,
-                fallbackImageUrl = if (commonsImage != null) wikipediaImage else null
+                imageUrl = imageCandidates.firstOrNull(),
+                fallbackImageUrl = imageCandidates.getOrNull(1),
+                alternativeImageUrls = imageCandidates.drop(2)
             )?.copy(sharedWorks = row.value("sharedWorks")?.toIntOrNull())
         }.distinctBy { it.wikidataId }
     }
 
-    private fun fetchWikipediaSummary(title: String): JSONObject? {
+    private fun fetchWikipediaSummary(host: String, title: String): JSONObject? {
         val encoded = encodePathSegment(title.replace(' ', '_'))
         return runCatching {
-            getJson("https://en.wikipedia.org/api/rest_v1/page/summary/$encoded?redirect=true")
+            getJson("https://$host/api/rest_v1/page/summary/$encoded?redirect=true")
         }.getOrNull()
     }
 
@@ -484,8 +852,11 @@ class PeopleRepository {
         return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
     }
 
-    @Synchronized
-    private fun getJson(url: String, accept: String = "application/json"): JSONObject {
+    private fun getJson(
+        url: String,
+        accept: String = "application/json",
+        requestClient: OkHttpClient = client
+    ): JSONObject {
         val isWikimediaRequest = url.contains("wikidata.org", ignoreCase = true) ||
             url.contains("wikipedia.org", ignoreCase = true) ||
             url.contains("commons.wikimedia.org", ignoreCase = true)
@@ -504,7 +875,7 @@ class PeopleRepository {
             }
         }
 
-        client.newCall(request).execute().use { response ->
+        requestClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 if (isWikimediaRequest && response.code == 429) {
                     val retryAfterSeconds = response.header("Retry-After")
@@ -524,7 +895,8 @@ class PeopleRepository {
     private fun JSONObject.toCredit(
         defaultRole: String? = null,
         imageUrl: String? = null,
-        fallbackImageUrl: String? = null
+        fallbackImageUrl: String? = null,
+        alternativeImageUrls: List<String> = emptyList()
     ): PersonCredit? {
         val qid = value("person")?.substringAfterLast('/')
             ?: value("collaborator")?.substringAfterLast('/')
@@ -539,7 +911,8 @@ class PeopleRepository {
             role = role,
             imageUrl = imageUrl,
             fallbackImageUrl = fallbackImageUrl,
-            description = value("personDescription") ?: value("collaboratorDescription")
+            description = value("personDescription") ?: value("collaboratorDescription"),
+            alternativeImageUrls = alternativeImageUrls
         )
     }
 
@@ -568,92 +941,160 @@ class PeopleRepository {
      * Special:FilePath is a redirect endpoint and is not reliable for image loaders;
      * MediaWiki's imageinfo API returns the canonical upload.wikimedia.org thumb URL.
      */
-    private fun resolveCommonsImages(values: List<String>, width: Int): Map<String, String> {
+    private suspend fun resolveCommonsImages(values: List<String>, width: Int): Map<String, String> = coroutineScope {
         val requestedFiles = values.mapNotNull { value ->
             commonsFileTitle(value)?.let { title -> normalizeCommonsFileTitle(title) to title }
         }.distinctBy { it.first }
-        if (requestedFiles.isEmpty()) return emptyMap()
+        if (requestedFiles.isEmpty()) return@coroutineScope emptyMap()
 
-        val resolved = LinkedHashMap<String, String>()
+        val resolved = ConcurrentHashMap<String, String>()
         val missing = requestedFiles.filter { (key, _) ->
-            val cached = commonsImageCache["${key}@$width"]
+            val cacheKey = "${key}@$width"
+            val cached = commonsImageCache[cacheKey]
                 ?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }
                 ?.value
-            if (cached != null) resolved[key] = cached
-            cached == null
-        }
-        missing.chunked(50).forEach { chunk ->
-            val titles = chunk.joinToString("|") { (_, title) -> "File:$title" }
-            val apiUrl = HttpUrl.Builder()
-                .scheme("https")
-                .host("commons.wikimedia.org")
-                .addPathSegment("w")
-                .addPathSegment("api.php")
-                .addQueryParameter("action", "query")
-                .addQueryParameter("titles", titles)
-                .addQueryParameter("prop", "imageinfo")
-                .addQueryParameter("iiprop", "url")
-                .addQueryParameter("iiurlwidth", width.toString())
-                .addQueryParameter("redirects", "1")
-                .addQueryParameter("format", "json")
-                .build()
-
-            val query = runCatching {
-                getJson(apiUrl.toString()).optJSONObject("query")
-            }.getOrNull() ?: return@forEach
-            val pages = query.optJSONObject("pages") ?: return@forEach
-
-            val pageKeys = pages.keys()
-            while (pageKeys.hasNext()) {
-                val page = pages.optJSONObject(pageKeys.next()) ?: continue
-                val pageTitle = page.optString("title").removePrefix("File:")
-                val key = normalizeCommonsFileTitle(pageTitle)
-                val imageInfo = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
-                val thumbnail = normalizeWikimediaImageUrl(imageInfo.optString("thumburl"))
-                    ?: normalizeWikimediaImageUrl(imageInfo.optString("url"))
-                    ?: continue
-                resolved[key] = thumbnail
-                commonsImageCache["${key}@$width"] = CacheEntry(thumbnail)
+            if (cached != null) {
+                resolved[key] = cached
+                commonsImageMissCache.remove(cacheKey)
+                false
+            } else {
+                commonsImageMissCache[cacheKey]?.takeIf { !it.isExpired(IMAGE_MISS_CACHE_TTL) } == null
             }
+        }
+        if (missing.isEmpty()) return@coroutineScope resolved.toMap()
 
-            // The API may rename or redirect a Commons file title. Map the requested
-            // title to the final page title so the corresponding card can still resolve it.
-            val redirects = query.optJSONArray("redirects")
-            if (redirects != null) {
-                for (index in 0 until redirects.length()) {
-                    val redirect = redirects.optJSONObject(index) ?: continue
-                    val from = normalizeCommonsFileTitle(redirect.optString("from").removePrefix("File:"))
-                    val to = normalizeCommonsFileTitle(redirect.optString("to").removePrefix("File:"))
-                    val image = resolved[to] ?: continue
-                    resolved[from] = image
-                    commonsImageCache["${from}@$width"] = CacheEntry(image)
+        // Commons accepts at most 50 titles per request. Resolve chunks concurrently
+        // with a small cap instead of waiting for 2-4 sequential network round trips.
+        missing.chunked(50).map { chunk ->
+            async(Dispatchers.IO) {
+                commonsRequestSemaphore.withPermit {
+                    resolveCommonsImageChunk(chunk, width)
                 }
             }
+        }.awaitAll().filterNotNull().forEach { chunkImages ->
+            resolved.putAll(chunkImages)
+        }
+        resolved.toMap()
+    }
+
+    /** Returns null on transport/API failure so failures are never cached as missing portraits. */
+    private fun resolveCommonsImageChunk(
+        chunk: List<Pair<String, String>>,
+        width: Int
+    ): Map<String, String>? {
+        if (chunk.isEmpty()) return emptyMap()
+        val titles = chunk.joinToString("|") { (_, title) -> "File:$title" }
+        val apiUrl = HttpUrl.Builder()
+            .scheme("https")
+            .host("commons.wikimedia.org")
+            .addPathSegment("w")
+            .addPathSegment("api.php")
+            .addQueryParameter("action", "query")
+            .addQueryParameter("titles", titles)
+            .addQueryParameter("prop", "imageinfo")
+            .addQueryParameter("iiprop", "url")
+            .addQueryParameter("iiurlwidth", width.toString())
+            .addQueryParameter("redirects", "1")
+            .addQueryParameter("format", "json")
+            .build()
+
+        val query = try {
+            getJson(apiUrl.toString(), requestClient = imageMetadataClient).optJSONObject("query") ?: return null
+        } catch (_: Exception) {
+            return null
+        }
+        val pages = query.optJSONObject("pages") ?: return null
+        val resolved = LinkedHashMap<String, String>()
+        val pageKeys = pages.keys()
+        while (pageKeys.hasNext()) {
+            val page = pages.optJSONObject(pageKeys.next()) ?: continue
+            val pageTitle = page.optString("title").removePrefix("File:")
+            val key = normalizeCommonsFileTitle(pageTitle)
+            val imageInfo = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+            val thumbnail = normalizeWikimediaImageUrl(imageInfo.optString("thumburl"))
+                ?: normalizeWikimediaImageUrl(imageInfo.optString("url"))
+                ?: continue
+            resolved[key] = thumbnail
+            commonsImageCache["${key}@$width"] = CacheEntry(thumbnail)
+            commonsImageMissCache.remove("${key}@$width")
+        }
+
+        // The API may rename or redirect a Commons file title. Map the requested
+        // title to the final page title so the corresponding card can still resolve it.
+        val redirects = query.optJSONArray("redirects")
+        if (redirects != null) {
+            for (index in 0 until redirects.length()) {
+                val redirect = redirects.optJSONObject(index) ?: continue
+                val from = normalizeCommonsFileTitle(redirect.optString("from").removePrefix("File:"))
+                val to = normalizeCommonsFileTitle(redirect.optString("to").removePrefix("File:"))
+                val image = resolved[to] ?: continue
+                resolved[from] = image
+                commonsImageCache["${from}@$width"] = CacheEntry(image)
+                commonsImageMissCache.remove("${from}@$width")
+            }
+        }
+
+        // Only cache a miss after a successful Commons response. A network error
+        // must remain retryable and must not poison the cache.
+        chunk.forEach { (requestedKey, _) ->
+            val cacheKey = "${requestedKey}@$width"
+            if (resolved[requestedKey] == null) commonsImageMissCache[cacheKey] = CacheEntry(true)
         }
         return resolved
     }
 
-    /** Resolve English Wikipedia page thumbnails in batches for pages without a Commons P18 image. */
-    private fun resolveWikipediaThumbnails(articleUrls: List<String>, width: Int): Map<String, String> {
-        val requestedTitles = articleUrls.mapNotNull { url ->
-            wikipediaPageTitle(url)?.let { title -> normalizeWikipediaTitle(title) to title }
-        }.distinctBy { it.first }
-        if (requestedTitles.isEmpty()) return emptyMap()
+    /** Resolve Wikipedia page thumbnails in batches, accepting any language sitelink. */
+    private suspend fun resolveWikipediaThumbnails(articleUrls: List<String>, width: Int): Map<String, String> = coroutineScope {
+        val requestedPages = articleUrls.mapNotNull(::wikipediaPageRef)
+            .distinctBy { "${it.host}|${normalizeWikipediaTitle(it.title)}" }
+        if (requestedPages.isEmpty()) return@coroutineScope emptyMap()
 
-        val resolved = LinkedHashMap<String, String>()
-        val missing = requestedTitles.filter { (key, _) ->
-            val cached = wikipediaImageCache["${key}@$width"]
+        val resolved = ConcurrentHashMap<String, String>()
+        val missing = requestedPages.filter { page ->
+            val key = wikipediaCacheKey(page.host, page.title, width)
+            val cached = wikipediaImageCache[key]
                 ?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }
                 ?.value
-            if (cached != null) resolved[key] = cached
-            cached == null
+            if (cached != null) {
+                resolved[key] = cached
+                wikipediaImageMissCache.remove(key)
+                false
+            } else {
+                wikipediaImageMissCache[key]?.takeIf { !it.isExpired(IMAGE_MISS_CACHE_TTL) } == null
+            }
         }
+        if (missing.isEmpty()) return@coroutineScope resolved.toMap()
 
-        missing.chunked(50).forEach { chunk ->
-            val titles = chunk.joinToString("|") { it.second }
+        // A person may have several Wikipedia sitelinks. Resolve language hosts in
+        // parallel, but cap concurrency to avoid hammering Wikimedia or triggering 429s.
+        missing.groupBy { it.host }.map { (host, pagesForHost) ->
+            async(Dispatchers.IO) {
+                wikipediaHostSemaphore.withPermit {
+                    // One language host failing must not discard images already resolved
+                    // from other hosts for the same cast list.
+                    val hostResults = runCatching {
+                        resolveWikipediaHost(host, pagesForHost, width)
+                    }.getOrDefault(emptyMap())
+                    hostResults.forEach { (key, url) -> resolved[key] = url }
+                }
+            }
+        }.awaitAll()
+        resolved.toMap()
+    }
+
+    private fun resolveWikipediaHost(
+        host: String,
+        pagesForHost: List<WikipediaPageRef>,
+        width: Int
+    ): Map<String, String> {
+        val resolved = LinkedHashMap<String, String>()
+        // Use a real loop here: continue below must advance to the next API chunk.
+        // forEach is a lambda, so Kotlin does not allow an unlabeled continue inside it.
+        for (chunk in pagesForHost.chunked(40)) {
+            val titles = chunk.joinToString("|") { it.title }
             val apiUrl = HttpUrl.Builder()
                 .scheme("https")
-                .host("en.wikipedia.org")
+                .host(host)
                 .addPathSegment("w")
                 .addPathSegment("api.php")
                 .addQueryParameter("action", "query")
@@ -665,61 +1106,115 @@ class PeopleRepository {
                 .addQueryParameter("format", "json")
                 .build()
 
-            val query = runCatching {
-                getJson(apiUrl.toString()).optJSONObject("query")
-            }.getOrNull() ?: return@forEach
-            val pages = query.optJSONObject("pages") ?: return@forEach
-
+            val query = runCatching { getJson(apiUrl.toString(), requestClient = imageMetadataClient).optJSONObject("query") }.getOrNull() ?: continue
+            val pages = query.optJSONObject("pages") ?: continue
             val pageKeys = pages.keys()
             while (pageKeys.hasNext()) {
                 val page = pages.optJSONObject(pageKeys.next()) ?: continue
-                val key = normalizeWikipediaTitle(page.optString("title"))
-                val thumbnail = normalizeWikimediaImageUrl(
-                    page.optJSONObject("thumbnail")?.optString("source")
-                ) ?: continue
+                val title = page.optString("title")
+                val thumbnail = normalizeWikimediaImageUrl(page.optJSONObject("thumbnail")?.optString("source")) ?: continue
+                val key = wikipediaCacheKey(host, title, width)
                 resolved[key] = thumbnail
-                wikipediaImageCache["${key}@$width"] = CacheEntry(thumbnail)
+                wikipediaImageCache[key] = CacheEntry(thumbnail)
+                wikipediaImageMissCache.remove(key)
             }
 
-            // Wikipedia can normalize or redirect requested page titles. Preserve the
-            // original article title as an alias for the resolved canonical thumbnail.
             val redirects = query.optJSONArray("redirects")
             if (redirects != null) {
                 for (index in 0 until redirects.length()) {
                     val redirect = redirects.optJSONObject(index) ?: continue
-                    val from = normalizeWikipediaTitle(redirect.optString("from"))
-                    val to = normalizeWikipediaTitle(redirect.optString("to"))
-                    val image = resolved[to] ?: continue
+                    val from = wikipediaCacheKey(host, redirect.optString("from"), width)
+                    val to = wikipediaCacheKey(host, redirect.optString("to"), width)
+                    val image = resolved[to] ?: wikipediaImageCache[to]?.value ?: continue
                     resolved[from] = image
-                    wikipediaImageCache["${from}@$width"] = CacheEntry(image)
+                    wikipediaImageCache[from] = CacheEntry(image)
+                    wikipediaImageMissCache.remove(from)
+                }
+            }
+            // Record misses only when the language API answered successfully.
+            chunk.forEach { page ->
+                val key = wikipediaCacheKey(host, page.title, width)
+                if (resolved[key] == null && wikipediaImageCache[key] == null) {
+                    wikipediaImageMissCache[key] = CacheEntry(true)
+                } else {
+                    wikipediaImageMissCache.remove(key)
                 }
             }
         }
         return resolved
     }
 
-    private fun resolvedWikipediaThumbnail(value: String?, images: Map<String, String>): String? {
-        val title = wikipediaPageTitle(value) ?: return null
-        return images[normalizeWikipediaTitle(title)]
+    private fun commonsImageReferences(value: String?, limit: Int = 3): List<String> {
+        if (value.isNullOrBlank()) return emptyList()
+        return value.split('|')
+            .map(String::trim)
+            .filter { commonsFileTitle(it) != null }
+            .distinctBy { commonsFileTitle(it)?.let(::normalizeCommonsFileTitle) }
+            .take(limit.coerceIn(1, 5))
     }
 
-    private fun wikipediaPageTitle(value: String?): String? {
-        if (value.isNullOrBlank() || !value.startsWith("https://en.wikipedia.org/wiki/")) return null
-        val rawTitle = value.substringAfter("/wiki/").substringBefore('#').substringBefore('?')
-            .takeIf { it.isNotBlank() } ?: return null
-        return runCatching {
+    private fun articleUrls(value: String?, limit: Int = 3): List<String> {
+        if (value.isNullOrBlank()) return emptyList()
+        val languagePriority = mapOf(
+            "en" to 0, "fa" to 1, "es" to 2, "fr" to 3, "de" to 4,
+            "it" to 5, "pt" to 6, "ru" to 7, "ja" to 8, "zh" to 9,
+            "ar" to 10, "nl" to 11, "pl" to 12, "sv" to 13, "tr" to 14,
+            "ko" to 15, "uk" to 16, "he" to 17, "id" to 18, "cs" to 19,
+            "da" to 20, "no" to 21, "fi" to 22, "hu" to 23, "el" to 24,
+            "th" to 25, "vi" to 26
+        )
+        return value.split('|')
+            .map(String::trim)
+            .filter(String::isNotBlank)
+            .distinct()
+            .sortedBy { url ->
+                val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+                val language = host.substringBefore(".wikipedia.org")
+                languagePriority[language] ?: Int.MAX_VALUE
+            }
+            .take(limit.coerceIn(0, 20))
+    }
+
+    private data class WikipediaPageRef(val host: String, val title: String)
+
+    private fun wikipediaCacheKey(host: String, title: String, width: Int): String =
+        "${host.lowercase()}|${normalizeWikipediaTitle(title)}@$width"
+
+    private fun resolvedWikipediaThumbnail(
+        value: String?,
+        images: Map<String, String>,
+        width: Int = 480
+    ): String? {
+        val page = wikipediaPageRef(value) ?: return null
+        val key = wikipediaCacheKey(page.host, page.title, width)
+        return images[key] ?: wikipediaImageCache[key]?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }?.value
+    }
+
+    private fun wikipediaPageRef(value: String?): WikipediaPageRef? {
+        if (value.isNullOrBlank()) return null
+        val uri = runCatching { java.net.URI(value.trim()) }.getOrNull() ?: return null
+        if (uri.scheme?.equals("https", true) != true) return null
+        val host = uri.host?.lowercase() ?: return null
+        if (!host.matches(Regex("^[a-z-]+\\.wikipedia\\.org$"))) return null
+        val rawTitle = uri.rawPath?.substringAfter("/wiki/", "")?.takeIf { it.isNotBlank() } ?: return null
+        val title = runCatching {
             URLDecoder.decode(rawTitle.replace("+", "%2B"), StandardCharsets.UTF_8.name())
         }.getOrDefault(rawTitle).replace('_', ' ')
+        return title.takeIf { it.isNotBlank() }?.let { WikipediaPageRef(host, it) }
     }
 
     private fun normalizeWikipediaTitle(value: String): String =
         value.replace('_', ' ').trim().lowercase().replace(Regex("\\s+"), " ")
 
-    private fun resolveCommonsImage(value: String?, alreadyResolved: Map<String, String>? = null): String? {
+    private fun resolveCommonsImage(
+        value: String?,
+        alreadyResolved: Map<String, String>? = null,
+        width: Int = 480
+    ): String? {
         val title = commonsFileTitle(value) ?: return null
         val key = normalizeCommonsFileTitle(title)
         return alreadyResolved?.get(key)
-            ?: commonsImageCache["${key}@480"]?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }?.value
+            ?: commonsImageCache["${key}@$width"]?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }?.value
     }
 
     /** Extracts a Commons file title from Special:FilePath, File: page, or File: literal. */
@@ -775,10 +1270,16 @@ class PeopleRepository {
         private const val USER_AGENT = "OWLY-Android/1.0 (Android movie and TV metadata client)"
         private const val TITLE_CACHE_TTL = 24L * 60L * 60L * 1000L
         private const val METADATA_CACHE_TTL = 7L * 24L * 60L * 60L * 1000L
+        // Missing-image metadata is retried sooner so a temporary Wikimedia timeout or
+        // rate limit cannot leave a blank portrait cached for the whole metadata period.
+        private const val IMAGE_MISS_CACHE_TTL = 10L * 60L * 1000L
         private const val IMAGE_CACHE_TTL = 30L * 24L * 60L * 60L * 1000L
         private val WIKIDATA_ID = Regex("^Q[1-9][0-9]*$")
         private val IMDB_TITLE_ID = Regex("^tt[0-9]+$")
         private val IMDB_NAME_ID = Regex("^nm[0-9]+$")
+
+        internal fun shouldLoadSecondaryPortraitSources(candidateCount: Int, articleCount: Int): Boolean =
+            candidateCount.coerceAtLeast(0) < 2 && articleCount > 2
 
         internal fun normalizeWikimediaImageUrl(value: String?): String? {
             if (value.isNullOrBlank()) return null
@@ -794,6 +1295,15 @@ class PeopleRepository {
                 else -> return null
             }
             return canonical.takeIf { it.startsWith("https://upload.wikimedia.org/", ignoreCase = true) }
+        }
+
+        internal fun commonsImageReferencesForTest(value: String, limit: Int = 3): List<String> {
+            if (value.isBlank()) return emptyList()
+            return value.split('|')
+                .map(String::trim)
+                .filter { commonsFileTitleForTest(it) != null }
+                .distinctBy { commonsFileTitleForTest(it)?.lowercase() }
+                .take(limit.coerceIn(1, 5))
         }
 
         internal fun commonsFileTitleForTest(value: String): String? {

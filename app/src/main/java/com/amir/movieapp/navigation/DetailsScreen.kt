@@ -33,9 +33,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -49,6 +53,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.LinearProgressIndicator
 import com.amir.movieapp.ui.components.AppText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +87,11 @@ import com.amir.movieapp.models.Episode
 import com.amir.movieapp.models.Movie
 import com.amir.movieapp.models.Season
 import com.amir.movieapp.models.Source
+import com.amir.movieapp.utils.EpisodeProgress
+import com.amir.movieapp.utils.EpisodeReminderManager
+import com.amir.movieapp.utils.EpisodeTrackerManager
+import com.amir.movieapp.utils.EpisodeTrackerRules
+import com.amir.movieapp.utils.EpisodeTrackingLaunch
 import com.amir.movieapp.ui.theme.OwlyAccent
 import com.amir.movieapp.ui.theme.OwlyAccentSoft
 import com.amir.movieapp.ui.theme.OwlyBackground
@@ -97,24 +108,45 @@ private data class PendingDownloadSelection(
     val posterUrl: String
 )
 
+private data class LocatedEpisode(
+    val seasonIndex: Int,
+    val episodeIndex: Int,
+    val season: Season,
+    val episode: Episode
+)
+
+private data class EpisodeQueueItem(
+    val tracking: EpisodeTrackingLaunch,
+    val episode: Episode,
+    val progress: EpisodeProgress?
+)
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun DetailsScreen(
     navController: NavController,
     type: String,
     id: Int,
-    movieViewModel: MovieViewModel
+    movieViewModel: MovieViewModel,
+    fallbackTitle: String = "",
+    fallbackPoster: String = ""
 ) {
     val context = LocalContext.current
     val state = movieViewModel.state
     val isSeries = type == "serie"
-    val currentMovie = remember(state.movies, state.resolvedMovies, state.watchlistMovies, state.searchResults, state.recommendationPool, id, type) {
+    val currentMovie = remember(state.movies, state.resolvedMovies, state.watchlistMovies, state.searchResults, state.recommendationPool, id, type, fallbackTitle, fallbackPoster) {
         state.movies.firstOrNull { it.id == id && it.type == type }
             ?: state.resolvedMovies.firstOrNull { it.id == id && it.type == type }
             ?: state.watchlistMovies.firstOrNull { it.id == id && it.type == type }
             ?: state.searchResults.firstOrNull { it.id == id && it.type == type }?.toMovie()
             ?: state.recommendationPool.firstOrNull { it.id == id && it.type == type }
-            ?: Movie(id = id, title = "Title unavailable", type = type)
+            ?: Movie(
+                id = id,
+                title = fallbackTitle.ifBlank { "Title unavailable" },
+                type = type,
+                image = fallbackPoster,
+                cover = fallbackPoster
+            )
     }
     val isInWatchlist = movieViewModel.isInWatchlist(id, type)
     val movieSources = remember(currentMovie.sources) {
@@ -123,9 +155,52 @@ fun DetailsScreen(
             url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
         }
     }
-    val firstPlayableEpisode = remember(state.seasons) {
-        state.seasons.asSequence().flatMap { it.episodes.asSequence() }
-            .firstOrNull { episode -> episode.sources.orEmpty().any { it.url.orEmpty().startsWith("http://", true) || it.url.orEmpty().startsWith("https://", true) } }
+    val primaryEpisodeLocation = remember(
+        id, isSeries, currentMovie.title, currentMovie.cover, currentMovie.image, state.seasons, state.episodeProgress
+    ) {
+        if (!isSeries) {
+            null
+        } else {
+            val locations = state.seasons.flatMapIndexed { seasonIndex, season ->
+                season.episodes.mapIndexed { episodeIndex, episode ->
+                    LocatedEpisode(seasonIndex, episodeIndex, season, episode)
+                }
+            }
+            fun trackingFor(location: LocatedEpisode): EpisodeTrackingLaunch = EpisodeTrackerManager.trackingFor(
+                seriesId = id,
+                seriesTitle = currentMovie.title,
+                seriesPoster = currentMovie.cover.ifBlank { currentMovie.image },
+                season = location.season,
+                seasonNumber = location.seasonIndex + 1,
+                episode = location.episode,
+                episodeNumber = location.episodeIndex + 1
+            )
+            val selectedIndex = EpisodeTrackerRules.chooseNextEpisodeIndex(
+                playable = locations.map { location -> location.episode.sources.orEmpty().any { source ->
+                    val url = source.url.orEmpty().trim()
+                    url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+                } },
+                watched = locations.map { location -> state.episodeProgress[trackingFor(location).progressKey]?.watched == true },
+                positionsMs = locations.map { location -> state.episodeProgress[trackingFor(location).progressKey]?.positionMs ?: 0L },
+                updatedAtMs = locations.map { location -> state.episodeProgress[trackingFor(location).progressKey]?.updatedAt ?: 0L },
+                allowReplay = true
+            )
+            selectedIndex?.let(locations::getOrNull)
+        }
+    }
+    val firstPlayableEpisode = primaryEpisodeLocation?.episode
+    val primaryEpisodeTracking = remember(id, currentMovie.title, currentMovie.cover, currentMovie.image, primaryEpisodeLocation) {
+        primaryEpisodeLocation?.let { located ->
+            EpisodeTrackerManager.trackingFor(
+                seriesId = id,
+                seriesTitle = currentMovie.title,
+                seriesPoster = currentMovie.cover.ifBlank { currentMovie.image },
+                season = located.season,
+                seasonNumber = located.seasonIndex + 1,
+                episode = located.episode,
+                episodeNumber = located.episodeIndex + 1
+            )
+        }
     }
     val primarySources = if (isSeries) {
         firstPlayableEpisode?.sources.orEmpty().filter { source ->
@@ -145,11 +220,15 @@ fun DetailsScreen(
     var showQualityDialog by remember { mutableStateOf(false) }
     var pendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var pendingTitle by remember { mutableStateOf("") }
+    var pendingEpisodeTracking by remember { mutableStateOf<EpisodeTrackingLaunch?>(null) }
     var showDownloadQualityDialog by remember { mutableStateOf(false) }
     var downloadPendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var downloadPendingTitle by remember { mutableStateOf("") }
     var downloadPendingPoster by remember { mutableStateOf("") }
     var pendingDownloadPermission by remember { mutableStateOf<PendingDownloadSelection?>(null) }
+    var episodeRemindersEnabled by rememberSaveable(id, type) {
+        mutableStateOf(EpisodeReminderManager.isFollowing(context, id))
+    }
 
     val startDownloadNow: (PendingDownloadSelection) -> Unit = { selection ->
         runCatching {
@@ -185,6 +264,43 @@ fun DetailsScreen(
         selection?.let(startDownloadNow)
     }
 
+    val episodeReminderPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            episodeRemindersEnabled = EpisodeReminderManager.follow(
+                context, id, currentMovie.title,
+                currentMovie.cover.ifBlank { currentMovie.image }, state.seasons
+            )
+            if (!episodeRemindersEnabled) {
+                android.widget.Toast.makeText(context, "Could not enable reminders. Check OWLY notification settings and try again.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        } else {
+            android.widget.Toast.makeText(context, "Notification permission is required for new episode reminders.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun toggleEpisodeReminders() {
+        if (episodeRemindersEnabled) {
+            EpisodeReminderManager.unfollow(context, id)
+            episodeRemindersEnabled = false
+            return
+        }
+        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            episodeReminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            episodeRemindersEnabled = EpisodeReminderManager.follow(
+                context, id, currentMovie.title,
+                currentMovie.cover.ifBlank { currentMovie.image }, state.seasons
+            )
+            if (!episodeRemindersEnabled) {
+                android.widget.Toast.makeText(context, "Could not enable reminders. Check OWLY notification settings and try again.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun requestDownload(selection: PendingDownloadSelection) {
         val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -197,8 +313,18 @@ fun DetailsScreen(
     }
 
     LaunchedEffect(id, type) {
+        // Reconcile the saved reminder subscription on every series route entry. Saved
+        // Compose state can survive process recreation, while notification settings or
+        // the user's subscription may have changed outside this screen.
+        episodeRemindersEnabled = EpisodeReminderManager.isFollowing(context, id)
         movieViewModel.loadWatchlist(context)
         movieViewModel.loadMovieDetails(id, isSeries)
+    }
+
+    LaunchedEffect(id, isSeries, state.seasons) {
+        if (isSeries && state.seasons.isNotEmpty()) {
+            movieViewModel.refreshEpisodeProgress(context, id)
+        }
     }
 
     // Fetch third-party credits only when the user opens the Cast & Crew tab.
@@ -206,7 +332,11 @@ fun DetailsScreen(
         if (selectedTab == 1) movieViewModel.loadTitleCredits(currentMovie)
     }
 
-    fun playSources(title: String, sources: List<Source>) {
+    fun playSources(
+        title: String,
+        sources: List<Source>,
+        episodeTracking: EpisodeTrackingLaunch? = null
+    ) {
         val valid = sources.orEmpty().filter {
             val url = it.url.orEmpty().trim()
             url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
@@ -215,11 +345,12 @@ fun DetailsScreen(
             0 -> Unit
             1 -> {
                 movieViewModel.recordLastWatched(context, currentMovie)
-                navigateToPlayer(navController, title, valid.first(), valid)
+                navigateToPlayer(navController, title, valid.first(), valid, episodeTracking)
             }
             else -> {
                 pendingTitle = title
                 pendingSources = valid
+                pendingEpisodeTracking = episodeTracking
                 showQualityDialog = true
             }
         }
@@ -262,7 +393,7 @@ fun DetailsScreen(
                         playEnabled = primarySources.isNotEmpty(),
                         onBack = { navController.popBackStack() },
                         onWatchlist = { movieViewModel.toggleWatchlist(context, currentMovie) },
-                        onPlay = { playSources(primaryPlayTitle, primarySources) },
+                        onPlay = { playSources(primaryPlayTitle, primarySources, primaryEpisodeTracking) },
                         onDownload = {
                             downloadSources(primaryPlayTitle, primarySources, currentMovie.cover.ifBlank { currentMovie.image })
                         }
@@ -346,8 +477,19 @@ fun DetailsScreen(
                             }
                             state.seasons.isNotEmpty() -> item(key = "series_episodes") {
                                 SeasonsSection(
+                                    seriesId = id,
+                                    seriesTitle = currentMovie.title,
+                                    seriesPoster = currentMovie.cover.ifBlank { currentMovie.image },
                                     seasons = state.seasons,
-                                    onEpisodePlayClick = { title, sources -> playSources(title, sources) },
+                                    progress = state.episodeProgress,
+                                    remindersEnabled = episodeRemindersEnabled,
+                                    onReminderToggle = ::toggleEpisodeReminders,
+                                    onEpisodePlayClick = { tracking, sources ->
+                                        playSources(tracking.episodeTitle, sources, tracking)
+                                    },
+                                    onEpisodeMarked = { tracking, watched ->
+                                        movieViewModel.setEpisodeWatched(context, tracking, watched)
+                                    },
                                     onEpisodeDownloadClick = { title, sources, poster ->
                                         downloadSources(title, sources, poster.ifBlank { currentMovie.cover.ifBlank { currentMovie.image } })
                                     }
@@ -422,7 +564,14 @@ fun DetailsScreen(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 showQualityDialog = false
                                 movieViewModel.recordLastWatched(context, currentMovie)
-                                navigateToPlayer(navController, "$pendingTitle (${source.quality.orEmpty().ifBlank { "Standard" }})", source, pendingSources)
+                                navigateToPlayer(
+                                    navController,
+                                    "$pendingTitle (${source.quality.orEmpty().ifBlank { "Standard" }})",
+                                    source,
+                                    pendingSources,
+                                    pendingEpisodeTracking
+                                )
+                                pendingEpisodeTracking = null
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = OwlySurfaceSoft
@@ -745,15 +894,147 @@ private fun DetailEmptyState(title: String, message: String) {
 
 @Composable
 private fun SeasonsSection(
+    seriesId: Int,
+    seriesTitle: String,
+    seriesPoster: String,
     seasons: List<Season>,
-    onEpisodePlayClick: (String, List<Source>) -> Unit,
+    progress: Map<String, EpisodeProgress>,
+    remindersEnabled: Boolean,
+    onReminderToggle: () -> Unit,
+    onEpisodePlayClick: (EpisodeTrackingLaunch, List<Source>) -> Unit,
+    onEpisodeMarked: (EpisodeTrackingLaunch, Boolean) -> Unit,
     onEpisodeDownloadClick: (String, List<Source>, String) -> Unit
 ) {
     var selectedSeasonIndex by remember(seasons) { mutableIntStateOf(0) }
     var expanded by remember { mutableStateOf(false) }
     val currentSeason = seasons.getOrNull(selectedSeasonIndex)
+    val allEpisodes = remember(seriesId, seasons, seriesTitle, seriesPoster, progress) {
+        seasons.flatMapIndexed { seasonIndex, season ->
+            season.episodes.mapIndexed { episodeIndex, episode ->
+                val tracking = EpisodeTrackerManager.trackingFor(
+                    seriesId = seriesId,
+                    seriesTitle = seriesTitle,
+                    seriesPoster = seriesPoster,
+                    season = season,
+                    seasonNumber = seasonIndex + 1,
+                    episode = episode,
+                    episodeNumber = episodeIndex + 1
+                )
+                EpisodeQueueItem(tracking, episode, progress[tracking.progressKey])
+            }
+        }
+    }
+    val watchedCount = allEpisodes.count { it.progress?.watched == true }
+    val nextEpisodeIndex = EpisodeTrackerRules.chooseNextEpisodeIndex(
+        playable = allEpisodes.map { item -> item.episode.sources.orEmpty().any { source ->
+            source.url.orEmpty().startsWith("http://", true) || source.url.orEmpty().startsWith("https://", true)
+        } },
+        watched = allEpisodes.map { it.progress?.watched == true },
+        positionsMs = allEpisodes.map { it.progress?.positionMs ?: 0L },
+        updatedAtMs = allEpisodes.map { it.progress?.updatedAt ?: 0L },
+        allowReplay = false
+    )
+    val nextEpisode = nextEpisodeIndex?.let(allEpisodes::getOrNull)
 
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 17.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 15.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        // The tracker summary is derived from actual playback checkpoints, not from
+        // which episode card was last tapped.
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            color = OwlySurface,
+            shape = RoundedCornerShape(17.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("EPISODE TRACKER", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (allEpisodes.isEmpty()) "No episodes yet" else "$watchedCount of ${allEpisodes.size} episodes watched",
+                            color = OwlyInk,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+                    if (allEpisodes.isNotEmpty()) {
+                        Text("${(watchedCount * 100 / allEpisodes.size).coerceIn(0, 100)}%", color = OwlyAccent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { if (allEpisodes.isEmpty()) 0f else (watchedCount.toFloat() / allEpisodes.size).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                    color = OwlyAccent,
+                    trackColor = OwlySurfaceSoft
+                )
+                if (nextEpisode != null) {
+                    val tracking = nextEpisode.tracking
+                    val episode = nextEpisode.episode
+                    val saved = nextEpisode.progress
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            val canResume = saved != null && !saved.watched && saved.positionMs > 0L
+                            Text(if (canResume) "CONTINUE WATCHING" else "UP NEXT", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "S${tracking.seasonNumber} · E${tracking.episodeNumber}  ${episode.title}",
+                                color = OwlyInk,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (saved != null && saved.durationMs > 0L) {
+                                Text("${(saved.progressFraction * 100).toInt()}% watched", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        Button(
+                            onClick = { onEpisodePlayClick(tracking, episode.sources.orEmpty()) },
+                            enabled = episode.sources.orEmpty().any { it.url.startsWith("http://", true) || it.url.startsWith("https://", true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (saved != null && !saved.watched && saved.positionMs > 0L) "Resume" else "Play", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                } else if (allEpisodes.isNotEmpty()) {
+                    val hasPlayableEpisodes = allEpisodes.any { item -> item.episode.sources.orEmpty().any { source ->
+                        source.url.orEmpty().startsWith("http://", true) || source.url.orEmpty().startsWith("https://", true)
+                    } }
+                    Text(
+                        if (hasPlayableEpisodes) "You're all caught up. Every playable episode is marked as watched."
+                        else "No playable episode sources are available right now.",
+                        color = OwlyMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            color = OwlySurface,
+            shape = RoundedCornerShape(15.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (remindersEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                    contentDescription = null,
+                    tint = if (remindersEnabled) OwlyAccent else OwlyMuted,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("New episode reminders", color = OwlyInk, style = MaterialTheme.typography.labelLarge)
+                    Text("Checks the catalogue for newly listed episodes and seasons about every 12 hours", color = OwlyMuted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                }
+                Switch(checked = remindersEnabled, onCheckedChange = { onReminderToggle() })
+            }
+        }
+
         Box(modifier = Modifier.padding(horizontal = 20.dp)) {
             Surface(
                 color = OwlySurfaceSoft,
@@ -778,13 +1059,28 @@ private fun SeasonsSection(
                 }
             }
         }
+
         if (currentSeason != null && currentSeason.episodes.isNotEmpty()) {
             Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                 currentSeason.episodes.forEachIndexed { index, episode ->
+                    val tracking = EpisodeTrackerManager.trackingFor(
+                        seriesId = seriesId,
+                        seriesTitle = seriesTitle,
+                        seriesPoster = seriesPoster,
+                        season = currentSeason,
+                        seasonNumber = selectedSeasonIndex + 1,
+                        episode = episode,
+                        episodeNumber = index + 1
+                    )
+                    val savedProgress = progress[tracking.progressKey]
+                    val isNext = nextEpisode?.tracking?.progressKey == tracking.progressKey
                     EpisodeCard(
                         episode = episode,
                         episodeNumber = index + 1,
-                        onPlayClick = { onEpisodePlayClick(episode.title, episode.sources.orEmpty()) },
+                        progress = savedProgress,
+                        isNext = isNext,
+                        onPlayClick = { onEpisodePlayClick(tracking, episode.sources.orEmpty()) },
+                        onMarkWatched = { onEpisodeMarked(tracking, savedProgress?.watched != true) },
                         onDownloadClick = { onEpisodeDownloadClick(episode.title, episode.sources.orEmpty(), episode.image.orEmpty()) }
                     )
                 }
@@ -799,7 +1095,10 @@ private fun SeasonsSection(
 private fun EpisodeCard(
     episode: Episode,
     episodeNumber: Int,
+    progress: EpisodeProgress?,
+    isNext: Boolean,
     onPlayClick: () -> Unit,
+    onMarkWatched: () -> Unit,
     onDownloadClick: () -> Unit
 ) {
     val playableSources = episode.sources.orEmpty().filter { source ->
@@ -824,21 +1123,55 @@ private fun EpisodeCard(
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(27.dp))
         }
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("EPISODE $episodeNumber", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("EPISODE $episodeNumber", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                if (isNext && progress?.watched != true) {
+                    Text("UP NEXT", color = OwlyAccent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+            }
             Text(episode.title, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             episode.duration?.takeIf { it.isNotBlank() }?.let { Text(it, color = OwlyMuted, style = MaterialTheme.typography.labelSmall) }
-            if (playableSources.isEmpty()) Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+            when {
+                progress?.watched == true -> Text("Watched", color = OwlyAccent, style = MaterialTheme.typography.labelSmall)
+                progress != null && progress.positionMs > 0L -> {
+                    Text("Continue · ${(progress.progressFraction * 100).toInt()}%", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+                    if (progress.durationMs > 0L) {
+                        LinearProgressIndicator(
+                            progress = { progress.progressFraction },
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                            color = OwlyAccent,
+                            trackColor = OwlySurfaceSoft
+                        )
+                    }
+                }
+                playableSources.isEmpty() -> Text("Unavailable", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+            }
         }
-        if (playableSources.isNotEmpty()) {
-            IconButton(onClick = onDownloadClick) {
-                Icon(Icons.Rounded.Download, contentDescription = "Download episode", tint = OwlyInk)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            IconButton(onClick = onMarkWatched) {
+                Icon(
+                    if (progress?.watched == true) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+                    contentDescription = if (progress?.watched == true) "Mark as unwatched" else "Mark as watched",
+                    tint = if (progress?.watched == true) OwlyAccent else OwlyMuted
+                )
+            }
+            if (playableSources.isNotEmpty()) {
+                IconButton(onClick = onDownloadClick) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Download episode", tint = OwlyInk)
+                }
             }
         }
     }
 }
 
-private fun navigateToPlayer(navController: NavController, title: String, source: Source, sources: List<Source> = listOf(source)) {
+private fun navigateToPlayer(
+    navController: NavController,
+    title: String,
+    source: Source,
+    sources: List<Source> = listOf(source),
+    episodeTracking: EpisodeTrackingLaunch? = null
+) {
     val streamUrl = source.url.orEmpty().trim()
     if (!streamUrl.startsWith("http://", ignoreCase = true) && !streamUrl.startsWith("https://", ignoreCase = true)) return
     val validSources = sources.filter {
@@ -859,6 +1192,8 @@ private fun navigateToPlayer(navController: NavController, title: String, source
         set("owly_player_url", streamUrl)
         set("owly_player_sources", sourcesJson)
         set("owly_player_offline", false)
+        if (episodeTracking == null) remove<String>("owly_episode_tracking")
+        else set("owly_episode_tracking", episodeTracking.toJson())
     }
     navController.navigate("Player screen")
 }

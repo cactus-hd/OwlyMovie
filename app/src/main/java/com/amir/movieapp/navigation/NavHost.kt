@@ -39,6 +39,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.navigation.navDeepLink
 import com.amir.movieapp.ui.theme.OwlyAccent
 import com.amir.movieapp.ui.theme.OwlyBackground
 import com.amir.movieapp.ui.theme.OwlyInk
@@ -129,17 +130,24 @@ fun navigation(
                 DownloadsScreen(navController = navController)
             }
             composable(
-                route = "Details screen/{type}/{id}",
+                route = "Details screen/{type}/{id}?title={title}&poster={poster}",
                 arguments = listOf(
                     navArgument("type") { type = NavType.StringType; defaultValue = "movie" },
-                    navArgument("id") { type = NavType.IntType }
+                    navArgument("id") { type = NavType.IntType },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("poster") { type = NavType.StringType; defaultValue = "" }
+                ),
+                deepLinks = listOf(
+                    navDeepLink { uriPattern = "owly://details/{type}/{id}?title={title}&poster={poster}" }
                 )
             ) { entry ->
                 DetailsScreen(
                     navController = navController,
                     type = entry.arguments?.getString("type") ?: "movie",
                     id = entry.arguments?.getInt("id") ?: 0,
-                    movieViewModel = movieViewModel
+                    movieViewModel = movieViewModel,
+                    fallbackTitle = entry.arguments?.getString("title").orEmpty(),
+                    fallbackPoster = entry.arguments?.getString("poster").orEmpty()
                 )
             }
             composable(
@@ -164,7 +172,9 @@ fun navigation(
                     encodedUrl = sourceEntry?.savedStateHandle?.get<String>("owly_player_url").orEmpty(),
                     availableSourcesJson = sourceEntry?.savedStateHandle?.get<String>("owly_player_sources").orEmpty(),
                     isDarkTheme = isDarkTheme,
-                    isOfflinePlayback = sourceEntry?.savedStateHandle?.get<Boolean>("owly_player_offline") == true
+                    isOfflinePlayback = sourceEntry?.savedStateHandle?.get<Boolean>("owly_player_offline") == true,
+                    episodeTrackingJson = sourceEntry?.savedStateHandle?.get<String>("owly_episode_tracking").orEmpty(),
+                    movieViewModel = movieViewModel
                 )
             }
         }

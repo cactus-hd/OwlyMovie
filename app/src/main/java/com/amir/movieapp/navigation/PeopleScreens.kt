@@ -22,7 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,8 +54,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.CachePolicy
+import coil.request.SuccessResult
 import com.amir.movieapp.people.FilmographyItem
 import com.amir.movieapp.people.PersonCredit
 import com.amir.movieapp.people.PersonPageData
@@ -66,26 +69,36 @@ import com.amir.movieapp.ui.theme.OwlyMuted
 import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Wikimedia may reject Coil's default okhttp user-agent on some image endpoints.
- * Keep the request scoped to the people screens and use an identifiable app UA.
+ * Shared request builder for people artwork. Explicit cache keys let prefetch requests
+ * populate the same disk/memory entries consumed by the visible cards.
  */
+private fun buildPeopleImageRequest(
+    context: android.content.Context,
+    url: String
+): ImageRequest = ImageRequest.Builder(context)
+    .data(url)
+    .setHeader("User-Agent", "OWLY-Android/1.0 (Android movie and TV metadata client)")
+    .setHeader("Accept", "image/avif,image/webp,image/jpeg,image/png,image/*,*/*;q=0.8")
+    // One URL must share cache entries between cast cards, profile headers and filmography.
+    .memoryCacheKey("owly:people:$url")
+    .diskCacheKey("owly:people:$url")
+    .memoryCachePolicy(CachePolicy.ENABLED)
+    .diskCachePolicy(CachePolicy.ENABLED)
+    .networkCachePolicy(CachePolicy.ENABLED)
+    .crossfade(140)
+    .build()
+
 @Composable
 private fun rememberPeopleImageRequest(url: String?): ImageRequest? {
     val context = LocalContext.current
     return remember(context, url) {
-        url?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }?.let { imageUrl ->
-            ImageRequest.Builder(context)
-                .data(imageUrl)
-                .setHeader("User-Agent", "OWLY-Android/1.0 (Android movie and TV metadata client)")
-                .setHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .crossfade(180)
-                .build()
-        }
+        url?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+            ?.let { buildPeopleImageRequest(context, it) }
     }
 }
 
@@ -97,6 +110,38 @@ fun CastCrewSection(
     onRetry: () -> Unit,
     onPersonClick: (PersonCredit) -> Unit
 ) {
+    val context = LocalContext.current
+    var failedPortraitIds by remember(credits?.wikidataId) { mutableStateOf(emptySet<String>()) }
+    var photoRetryGeneration by remember(credits?.wikidataId) { mutableIntStateOf(0) }
+    // Coil 2.4.0 has no request Priority API. Visible AsyncImage requests are started
+    // immediately by the LazyRows. To avoid competing with them, prefetch only the
+    // next off-screen cards, after a short delay and sequentially. The same explicit
+    // cache keys are used by the visible cards and profile header.
+    LaunchedEffect(credits) {
+        delay(350)
+        val nearFuturePeople = (
+            credits?.cast.orEmpty().drop(3).take(2) +
+                credits?.crew.orEmpty().drop(2).take(2)
+            ).distinctBy { it.wikidataId }
+
+        for (person in nearFuturePeople) {
+            val candidates = (listOfNotNull(person.imageUrl, person.fallbackImageUrl) + person.alternativeImageUrls)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(2)
+
+            for (url in candidates) {
+                val result = try {
+                    context.imageLoader.execute(buildPeopleImageRequest(context, url))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (result is SuccessResult) break
+            }
+        }
+    }
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -141,7 +186,9 @@ fun CastCrewSection(
                         title = "Cast",
                         subtitle = "The people on screen",
                         people = credits.cast,
-                        onPersonClick = onPersonClick
+                        onPersonClick = onPersonClick,
+                        retryGeneration = photoRetryGeneration,
+                        onImageUnavailable = { personId -> failedPortraitIds = failedPortraitIds + personId }
                     )
                 }
                 val crewGroups = credits.crew.groupBy { it.role }
@@ -150,7 +197,9 @@ fun CastCrewSection(
                         title = role.toDisplayRole(),
                         subtitle = "Behind the scenes",
                         people = people,
-                        onPersonClick = onPersonClick
+                        onPersonClick = onPersonClick,
+                        retryGeneration = photoRetryGeneration,
+                        onImageUnavailable = { personId -> failedPortraitIds = failedPortraitIds + personId }
                     )
                 }
                 if (credits.cast.isEmpty() && credits.crew.isEmpty()) {
@@ -160,6 +209,29 @@ fun CastCrewSection(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 28.dp)
                     )
+                }
+                if (failedPortraitIds.isNotEmpty()) {
+                    Surface(
+                        color = OwlySurfaceSoft,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp).clickable {
+                            failedPortraitIds = emptySet()
+                            photoRetryGeneration++
+                            onRetry()
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text("Some portraits did not load", color = OwlyInk, style = MaterialTheme.typography.labelLarge)
+                                Text("Retry missing photos", color = OwlyAccent, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                 }
                 Text(
                     "Credits are sourced from Wikidata and may be incomplete for some titles.",
@@ -177,7 +249,9 @@ private fun PeopleHorizontalSection(
     title: String,
     subtitle: String,
     people: List<PersonCredit>,
-    onPersonClick: (PersonCredit) -> Unit
+    onPersonClick: (PersonCredit) -> Unit,
+    retryGeneration: Int = 0,
+    onImageUnavailable: (String) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(modifier = Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -189,20 +263,41 @@ private fun PeopleHorizontalSection(
             horizontalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             items(people, key = { "${it.wikidataId}_${it.role}" }) { person ->
-                PersonCreditCard(person = person, onClick = { onPersonClick(person) })
+                PersonCreditCard(
+                    person = person,
+                    retryGeneration = retryGeneration,
+                    onClick = { onPersonClick(person) },
+                    onImageUnavailable = { onImageUnavailable(person.wikidataId) }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PersonCreditCard(person: PersonCredit, onClick: () -> Unit) {
-    var useFallbackImage by remember(person.imageUrl, person.fallbackImageUrl) {
-        mutableStateOf(person.imageUrl.isNullOrBlank() && !person.fallbackImageUrl.isNullOrBlank())
+private fun PersonCreditCard(
+    person: PersonCredit,
+    retryGeneration: Int,
+    onClick: () -> Unit,
+    onImageUnavailable: () -> Unit
+) {
+    val imageCandidates = remember(person.imageUrl, person.fallbackImageUrl, person.alternativeImageUrls) {
+        (listOfNotNull(person.imageUrl, person.fallbackImageUrl) + person.alternativeImageUrls)
+            .filter { it.isNotBlank() }
+            .distinct()
     }
-    val imageUrl = if (useFallbackImage) person.fallbackImageUrl else person.imageUrl
+    // Keep failures by URL rather than by list index. When the repository resolves a
+    // later Wikipedia thumbnail, the candidate list grows; a failed first URL must not
+    // reset the card and get retried forever.
+    var failedImageUrls by remember(person.wikidataId, retryGeneration) { mutableStateOf(emptySet<String>()) }
+    var loadingImageUrl by remember(person.wikidataId, retryGeneration) { mutableStateOf<String?>(null) }
+    val imageUrl = imageCandidates.firstOrNull { it !in failedImageUrls }
+    val hasPortraitMetadata = person.commonsImageReferences.isNotEmpty() || person.wikipediaArticleUrls.isNotEmpty()
+    val allCandidatesFailed = hasPortraitMetadata && imageUrl == null && !person.portraitResolutionPending
     val imageRequest = rememberPeopleImageRequest(imageUrl)
-    var imageFailed by remember(imageUrl) { mutableStateOf(false) }
+    LaunchedEffect(person.wikidataId, retryGeneration, allCandidatesFailed) {
+        if (allCandidatesFailed) onImageUnavailable()
+    }
     Column(
         modifier = Modifier.width(116.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -211,23 +306,39 @@ private fun PersonCreditCard(person: PersonCredit, onClick: () -> Unit) {
             modifier = Modifier.fillMaxWidth().height(136.dp).clip(RoundedCornerShape(13.dp)).background(OwlySurfaceSoft),
             contentAlignment = Alignment.Center
         ) {
-            if (!imageUrl.isNullOrBlank() && !imageFailed) {
+            if (!imageUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = imageRequest ?: imageUrl,
                     contentDescription = person.name,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    onLoading = { loadingImageUrl = imageUrl },
+                    onSuccess = { if (loadingImageUrl == imageUrl) loadingImageUrl = null },
                     onError = {
-                        if (!useFallbackImage && !person.fallbackImageUrl.isNullOrBlank()) useFallbackImage = true
-                        else imageFailed = true
+                        failedImageUrls = failedImageUrls + imageUrl
+                        if (loadingImageUrl == imageUrl) loadingImageUrl = null
                     }
                 )
             }
-            if (imageUrl.isNullOrBlank() || imageFailed) {
+            if (!imageUrl.isNullOrBlank() && loadingImageUrl == imageUrl) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(16.dp)
+                )
+            }
+            if (imageUrl.isNullOrBlank()) {
                 Surface(color = OwlyAccent.copy(alpha = 0.13f), shape = CircleShape, modifier = Modifier.size(54.dp)) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(person.name.firstOrNull()?.uppercase() ?: "?", color = OwlyAccent, style = MaterialTheme.typography.headlineSmall)
                     }
+                }
+                if (person.portraitResolutionPending) {
+                    CircularProgressIndicator(
+                        color = OwlyAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 13.dp).size(15.dp)
+                    )
                 }
             }
         }
@@ -281,7 +392,8 @@ fun PersonScreen(
                     data = personPage,
                     role = role,
                     isLoading = isPersonPageLoading || !personPageBelongsToRoute,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    onRetryPhoto = { movieViewModel.retryPersonPage(personId, role) }
                 )
             }
 
@@ -393,7 +505,7 @@ fun PersonScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text("Wikidata item · CC0", color = OwlyAccent, style = MaterialTheme.typography.labelMedium)
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
                             }
                             Row(
                                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
@@ -403,7 +515,7 @@ fun PersonScreen(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text("About CC BY-SA license", color = OwlyAccent, style = MaterialTheme.typography.labelMedium)
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
                             }
                             personPage.person.imageSourceUrl?.let { url ->
                                 Row(
@@ -416,7 +528,7 @@ fun PersonScreen(
                                     color = OwlyAccent,
                                     style = MaterialTheme.typography.labelMedium
                                 )
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
                                 }
                             }
                             personPage.person.wikipediaUrl?.let { url ->
@@ -426,7 +538,7 @@ fun PersonScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text("Read full biography", color = OwlyAccent, style = MaterialTheme.typography.labelMedium)
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
@@ -442,30 +554,44 @@ private fun PersonHero(
     data: PersonPageData?,
     role: String,
     isLoading: Boolean,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onRetryPhoto: () -> Unit
 ) {
-    var useFallbackImage by remember(data?.person?.imageUrl, data?.person?.fallbackImageUrl) {
-        mutableStateOf(data?.person?.imageUrl.isNullOrBlank() && !data?.person?.fallbackImageUrl.isNullOrBlank())
+    val heroImageCandidates = remember(data?.person?.imageUrl, data?.person?.fallbackImageUrl, data?.person?.alternativeImageUrls) {
+        (listOfNotNull(data?.person?.imageUrl, data?.person?.fallbackImageUrl) + data?.person?.alternativeImageUrls.orEmpty())
+            .filter { it.isNotBlank() }
+            .distinct()
     }
-    val heroImageUrl = if (useFallbackImage) data?.person?.fallbackImageUrl else data?.person?.imageUrl
+    var failedHeroUrls by remember(data?.person?.wikidataId) { mutableStateOf(emptySet<String>()) }
+    var loadingHeroUrl by remember(data?.person?.wikidataId) { mutableStateOf<String?>(null) }
+    val heroImageUrl = heroImageCandidates.firstOrNull { it !in failedHeroUrls }
+    val allHeroCandidatesFailed = heroImageCandidates.isNotEmpty() && heroImageUrl == null
     val heroImageRequest = rememberPeopleImageRequest(heroImageUrl)
-    var imageFailed by remember(heroImageUrl) { mutableStateOf(false) }
     Box(
         modifier = Modifier.fillMaxWidth().height(350.dp).background(Color(0xFF11151D))
     ) {
-        if (!heroImageUrl.isNullOrBlank() && !imageFailed) {
+        if (!heroImageUrl.isNullOrBlank()) {
             AsyncImage(
                 model = heroImageRequest ?: heroImageUrl,
                 contentDescription = data?.person?.name,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
+                onLoading = { loadingHeroUrl = heroImageUrl },
+                onSuccess = { if (loadingHeroUrl == heroImageUrl) loadingHeroUrl = null },
                 onError = {
-                    if (!useFallbackImage && !data?.person?.fallbackImageUrl.isNullOrBlank()) useFallbackImage = true
-                    else imageFailed = true
+                    failedHeroUrls = failedHeroUrls + heroImageUrl
+                    if (loadingHeroUrl == heroImageUrl) loadingHeroUrl = null
                 }
             )
         }
-        if (heroImageUrl.isNullOrBlank() || imageFailed) {
+        if (!heroImageUrl.isNullOrBlank() && loadingHeroUrl == heroImageUrl) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.align(Alignment.Center).size(28.dp)
+            )
+        }
+        if (heroImageUrl.isNullOrBlank()) {
             Surface(
                 color = OwlyAccent.copy(alpha = 0.16f),
                 shape = CircleShape,
@@ -478,6 +604,25 @@ private fun PersonHero(
                         style = MaterialTheme.typography.displayLarge,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+        }
+        if (allHeroCandidatesFailed && data != null) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.58f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.align(Alignment.Center).padding(top = 142.dp).clickable {
+                    failedHeroUrls = emptySet()
+                    onRetryPhoto()
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text("Retry photo", color = Color.White, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -570,7 +715,7 @@ private fun PersonOverview(data: PersonPageData) {
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("Official website", color = OwlyAccent, style = MaterialTheme.typography.labelMedium)
-                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
             }
         }
         data.person.imdbId?.let { imdbId ->
@@ -582,7 +727,7 @@ private fun PersonOverview(data: PersonPageData) {
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("IMDb profile", color = OwlyAccent, style = MaterialTheme.typography.labelMedium)
-                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -673,7 +818,7 @@ private fun FilmographySection(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text("Image source", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open image source", tint = OwlyMuted, modifier = Modifier.size(11.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open image source", tint = OwlyMuted, modifier = Modifier.size(11.dp))
                         }
                     }
                 }

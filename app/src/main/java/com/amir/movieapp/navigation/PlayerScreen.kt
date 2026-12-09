@@ -113,13 +113,18 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.util.Locale
 import com.amir.movieapp.utils.SubtitleFileSupport
+import com.amir.movieapp.utils.EpisodeTrackingLaunch
+import com.amir.movieapp.utils.EpisodeTrackerManager
+import com.amir.movieapp.viewModel.MovieViewModel
 
 private val PlaybackSpeeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 private const val SUBTITLE_PREFS = "owly_subtitle_preferences"
@@ -169,7 +174,9 @@ fun PlayerScreen(
     encodedUrl: String,
     availableSourcesJson: String,
     isDarkTheme: Boolean,
-    isOfflinePlayback: Boolean = false
+    isOfflinePlayback: Boolean = false,
+    episodeTrackingJson: String = "",
+    movieViewModel: MovieViewModel? = null
 ) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
@@ -219,7 +226,28 @@ fun PlayerScreen(
     var showSettings by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableStateOf(1f) }
     var isMuted by remember { mutableStateOf(false) }
-    var resumePosition by remember { mutableLongStateOf(0L) }
+    val episodeTracking = remember(episodeTrackingJson) {
+        EpisodeTrackingLaunch.fromJson(episodeTrackingJson)
+    }
+    var episodeProgressLoaded by remember(episodeTracking?.progressKey) {
+        mutableStateOf(episodeTracking == null)
+    }
+    var resumePosition by remember(episodeTracking?.progressKey) {
+        mutableLongStateOf(0L)
+    }
+    LaunchedEffect(episodeTracking?.progressKey) {
+        val tracking = episodeTracking
+        if (tracking == null) {
+            episodeProgressLoaded = true
+            return@LaunchedEffect
+        }
+        episodeProgressLoaded = false
+        val saved = withContext(Dispatchers.IO) {
+            EpisodeTrackerManager.getProgress(context.applicationContext, tracking.progressKey)
+        }
+        resumePosition = saved?.takeUnless { it.watched }?.positionMs ?: 0L
+        episodeProgressLoaded = true
+    }
 
     var subtitleMode by remember { mutableStateOf(SubtitleMode.AUTO) }
     var subtitleTrackOptions by remember { mutableStateOf<List<SubtitleTrackOption>>(emptyList()) }
@@ -416,6 +444,19 @@ fun PlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (!playing) {
+                    episodeTracking?.let { tracking ->
+                        val checkpointPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        val checkpointDuration = exoPlayer.duration.coerceAtLeast(0L)
+                        val capturedAt = System.currentTimeMillis()
+                        coroutineScope.launch(Dispatchers.IO) {
+                            EpisodeTrackerManager.recordPlayback(
+                                context.applicationContext, tracking, checkpointPosition, checkpointDuration,
+                                capturedAtMs = capturedAt
+                            )
+                        }
+                    }
+                }
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -445,7 +486,23 @@ fun PlayerScreen(
                     duration = exoPlayer.duration.coerceAtLeast(0L)
                     playbackError = null
                 }
-                if (playbackState == Player.STATE_ENDED) isPlaying = false
+                if (playbackState == Player.STATE_ENDED) {
+                    isPlaying = false
+                    episodeTracking?.let { tracking ->
+                        val checkpointPosition = exoPlayer.duration.coerceAtLeast(exoPlayer.currentPosition).coerceAtLeast(0L)
+                        val checkpointDuration = exoPlayer.duration.coerceAtLeast(0L)
+                        val capturedAt = System.currentTimeMillis()
+                        coroutineScope.launch(Dispatchers.IO) {
+                            EpisodeTrackerManager.recordPlayback(
+                                context.applicationContext, tracking, checkpointPosition, checkpointDuration,
+                                completed = true, capturedAtMs = capturedAt
+                            )
+                            withContext(Dispatchers.Main) {
+                                movieViewModel?.refreshEpisodeProgress(context, tracking.seriesId)
+                            }
+                        }
+                    }
+                }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -484,6 +541,25 @@ fun PlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            episodeTracking?.let { tracking ->
+                // Capture player values before release, then serialize the final checkpoint
+                // on IO. Do not JSON-encode the complete progress store on the UI thread.
+                val finalPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val finalDuration = exoPlayer.duration.coerceAtLeast(0L)
+                val completed = exoPlayer.playbackState == Player.STATE_ENDED
+                val capturedAt = System.currentTimeMillis()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    EpisodeTrackerManager.recordPlayback(
+                        context.applicationContext, tracking,
+                        finalPosition, finalDuration,
+                        completed = completed,
+                        capturedAtMs = capturedAt
+                    )
+                    withContext(Dispatchers.Main.immediate) {
+                        movieViewModel?.refreshEpisodeProgress(context, tracking.seriesId)
+                    }
+                }
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             SubtitleFileSupport.cleanupStoredSubtitles(context)
@@ -511,7 +587,11 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(activeSource?.url, retryNonce, importedSubtitle, retryWithoutSubtitle) {
+    LaunchedEffect(activeSource?.url, retryNonce, importedSubtitle, retryWithoutSubtitle, episodeProgressLoaded) {
+        if (!episodeProgressLoaded) {
+            isLoading = true
+            return@LaunchedEffect
+        }
         val sourceUrl = activeSource?.url.orEmpty()
         playbackError = null
         duration = 0L
@@ -582,11 +662,26 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(exoPlayer) {
+    LaunchedEffect(exoPlayer, episodeTracking) {
+        var lastEpisodeCheckpointAt = 0L
         while (true) {
             currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
             duration = exoPlayer.duration.coerceAtLeast(0L)
             if (!isSeeking) seekDraft = currentPosition.toFloat()
+
+            val tracking = episodeTracking
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (tracking != null && isPlaying && duration > 0L && now - lastEpisodeCheckpointAt >= 5_000L) {
+                // SharedPreferences JSON work is moved off the UI thread; a long series
+                // history must never cause a playback frame hitch during checkpoints.
+                val capturedAt = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    EpisodeTrackerManager.recordPlayback(
+                        context.applicationContext, tracking, currentPosition, duration, capturedAtMs = capturedAt
+                    )
+                }
+                lastEpisodeCheckpointAt = now
+            }
             delay(700)
         }
     }

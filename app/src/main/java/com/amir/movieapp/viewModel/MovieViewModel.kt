@@ -13,11 +13,11 @@ import com.amir.movieapp.models.Movie
 import com.amir.movieapp.models.Poster
 import com.amir.movieapp.models.Season
 import com.amir.movieapp.models.Series
-import com.amir.movieapp.people.PeopleRepository
 import com.amir.movieapp.people.TitleCredits
 import com.amir.movieapp.people.PersonPageData
 import com.amir.movieapp.people.FilmographyItem
 import com.amir.movieapp.models.isAllowedCatalogueItem
+import com.amir.movieapp.people.PeopleRepository
 import com.amir.movieapp.repository.GenreRepository
 import com.amir.movieapp.repository.MovieRepository
 import com.amir.movieapp.repository.SearchRepository
@@ -25,11 +25,18 @@ import com.amir.movieapp.repository.SeasonsRepository
 import com.amir.movieapp.repository.SeriesRepository
 import com.amir.movieapp.utils.WatchlistManager
 import com.amir.movieapp.utils.LastWatchedManager
+import com.amir.movieapp.utils.EpisodeProgress
+import com.amir.movieapp.utils.EpisodeTrackingLaunch
+import com.amir.movieapp.utils.EpisodeTrackerManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MovieViewModel : ViewModel() {
 
@@ -53,6 +60,10 @@ class MovieViewModel : ViewModel() {
     private var personPageRequestKey: String? = null
     private val filmographyPosterJobs = mutableMapOf<String, Job>()
     private val attemptedFilmographyPosterLookups = mutableSetOf<String>()
+    private val episodeProgressRefreshVersions = mutableMapOf<Int, Long>()
+    // Serialize manual watched toggles and refresh reads so an older preference snapshot
+    // cannot overtake a user action while running on different IO workers.
+    private val episodeProgressMutationMutex = Mutex()
     private var recommendationPoolLoaded = false
     private var contentRequestVersion = 0
     private var consecutiveFilteredPages = 0
@@ -262,15 +273,47 @@ class MovieViewModel : ViewModel() {
         )
         peopleCreditsJob = viewModelScope.launch {
             try {
+                // Publish verified names/roles as soon as the title credits arrive. Portrait
+                // metadata is deliberately resolved in later tiers so slow image hosts never
+                // block the Cast & Crew content itself.
                 val result = peopleRepository.getTitleCredits(movie.title, movie.year, movie.type)
-                if (peopleCreditsRequestKey == requestKey) {
-                    state = state.copy(
-                        peopleCredits = result,
-                        isPeopleCreditsLoading = false,
-                        peopleCreditsError = if (result == null) {
-                            "Cast and crew information could not be matched for this title."
-                        } else null
-                    )
+                if (peopleCreditsRequestKey != requestKey) return@launch
+
+                state = state.copy(
+                    peopleCredits = result,
+                    isPeopleCreditsLoading = false,
+                    peopleCreditsError = if (result == null) {
+                        "Cast and crew information could not be matched for this title."
+                    } else null
+                )
+
+                if (result != null) {
+                    val primary = try {
+                        peopleRepository.resolvePrimaryTitlePortraits(result)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        result
+                    }
+                    if (peopleCreditsRequestKey != requestKey) return@launch
+                    state = state.copy(peopleCredits = primary)
+
+                    // The second tier is independent of the first. A broken Commons/P18 or
+                    // first-language thumbnail must not prevent other sitelinks from being
+                    // offered to Coil as alternatives.
+                    val fallback = try {
+                        peopleRepository.resolveFallbackTitlePortraits(primary)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        primary.copy(
+                            cast = primary.cast.map { it.copy(portraitResolutionPending = false) },
+                            crew = primary.crew.map { it.copy(portraitResolutionPending = false) }
+                        )
+                    }
+                    if (peopleCreditsRequestKey == requestKey) {
+                        state = state.copy(peopleCredits = fallback)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -287,6 +330,7 @@ class MovieViewModel : ViewModel() {
 
     fun retryTitleCredits(movie: Movie) {
         peopleCreditsRequestKey = null
+        peopleRepository.invalidateTitleCredits(movie.title, movie.year, movie.type)
         loadTitleCredits(movie)
     }
 
@@ -329,6 +373,7 @@ class MovieViewModel : ViewModel() {
 
     fun retryPersonPage(wikidataId: String, role: String) {
         personPageRequestKey = null
+        peopleRepository.invalidatePersonPage(wikidataId)
         loadPersonPage(wikidataId, role)
     }
 
@@ -514,6 +559,46 @@ class MovieViewModel : ViewModel() {
         }
     }
 
+
+    fun refreshEpisodeProgress(context: Context, seriesId: Int) {
+        if (seriesId <= 0) return
+        val requestVersion = (episodeProgressRefreshVersions[seriesId] ?: 0L) + 1L
+        episodeProgressRefreshVersions[seriesId] = requestVersion
+        viewModelScope.launch {
+            val progress = episodeProgressMutationMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    EpisodeTrackerManager.getSeriesProgress(context.applicationContext, seriesId)
+                }
+            }
+            if (episodeProgressRefreshVersions[seriesId] == requestVersion) {
+                // Keep cached progress for other series in the ViewModel. A late player
+                // callback must not wipe the currently opened series' progress map.
+                val retained = state.episodeProgress.filterValues { it.seriesId != seriesId }
+                state = state.copy(episodeProgress = retained + progress)
+            }
+        }
+    }
+
+    fun setEpisodeWatched(context: Context, tracking: EpisodeTrackingLaunch, watched: Boolean) {
+        if (tracking.seriesId <= 0 || tracking.progressKey.isBlank()) return
+        // Invalidate any refresh already reading the old preference snapshot. Otherwise
+        // that older callback could replace the state just after this user's tap.
+        val requestVersion = (episodeProgressRefreshVersions[tracking.seriesId] ?: 0L) + 1L
+        episodeProgressRefreshVersions[tracking.seriesId] = requestVersion
+        viewModelScope.launch {
+            val progress = episodeProgressMutationMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    EpisodeTrackerManager.setWatched(context.applicationContext, tracking, watched)
+                    EpisodeTrackerManager.getSeriesProgress(context.applicationContext, tracking.seriesId)
+                }
+            }
+            if (episodeProgressRefreshVersions[tracking.seriesId] == requestVersion) {
+                val retained = state.episodeProgress.filterValues { it.seriesId != tracking.seriesId }
+                state = state.copy(episodeProgress = retained + progress)
+            }
+        }
+    }
+
     fun toggleWatchlist(context: Context, movie: Movie) {
         WatchlistManager.toggleWatchlist(context, movie)
         loadWatchlist(context)
@@ -548,6 +633,7 @@ data class ScreenState(
     val seasons: List<Season> = emptyList(),
     val isDetailsLoading: Boolean = false,
     val detailsError: String? = null,
+    val episodeProgress: Map<String, EpisodeProgress> = emptyMap(),
     val peopleCreditsKey: String? = null,
     val peopleCredits: TitleCredits? = null,
     val isPeopleCreditsLoading: Boolean = false,

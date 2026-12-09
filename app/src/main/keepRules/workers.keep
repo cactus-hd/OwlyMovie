@@ -1,1 +1,2 @@
 -keep class com.amir.movieapp.downloads.PublicDownloadExportWorker { *; }
+-keep class com.amir.movieapp.utils.EpisodeReleaseReminderWorker { *; }

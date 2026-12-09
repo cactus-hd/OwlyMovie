@@ -8,7 +8,14 @@ data class PersonCredit(
     val imageUrl: String? = null,
     val fallbackImageUrl: String? = null,
     val description: String? = null,
-    val sharedWorks: Int? = null
+    val sharedWorks: Int? = null,
+    val alternativeImageUrls: List<String> = emptyList(),
+    /** Raw, verified Wikidata P18 file references kept for asynchronous portrait resolution. */
+    val commonsImageReferences: List<String> = emptyList(),
+    /** Wikipedia sitelinks for this exact Wikidata person, ordered by preferred language. */
+    val wikipediaArticleUrls: List<String> = emptyList(),
+    /** True while primary/fallback image metadata is still being resolved in the background. */
+    val portraitResolutionPending: Boolean = false
 )
 
 data class TitleCredits(
@@ -31,6 +38,7 @@ data class PersonProfile(
     val officialSite: String? = null,
     val wikipediaUrl: String? = null,
     val biography: String? = null,
+    val alternativeImageUrls: List<String> = emptyList()
 )
 
 data class FilmographyItem(
