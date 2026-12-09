@@ -2,16 +2,21 @@ package com.amir.movieapp.navigation
 
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
+import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import kotlin.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -29,8 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -42,10 +45,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import com.amir.movieapp.ui.components.AppText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,7 +60,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,11 +88,14 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.navigation.NavController
 import com.airbnb.lottie.compose.LottieAnimation
 import com.airbnb.lottie.compose.LottieCompositionSpec
@@ -98,16 +108,57 @@ import com.amir.movieapp.downloads.OwlyDownloadManager
 import com.amir.movieapp.ui.theme.OwlyAccent
 import com.amir.movieapp.ui.theme.OwlyInk
 import com.amir.movieapp.ui.theme.OwlyMuted
-import com.amir.movieapp.ui.theme.OwlySurface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.util.Locale
+import com.amir.movieapp.utils.SubtitleFileSupport
 
 private val PlaybackSpeeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+private const val SUBTITLE_PREFS = "owly_subtitle_preferences"
+private const val DEFAULT_SUBTITLE_TEXT_COLOR = -1
+private const val DEFAULT_SUBTITLE_BACKGROUND_COLOR = -1728053248
+private const val DEFAULT_SUBTITLE_SIZE_SP = 24f
+private const val EXTERNAL_SUBTITLE_TRACK_ID = "owly-external-subtitle"
+
+private enum class SubtitleMode { AUTO, OFF, MANUAL }
+
+private data class SubtitleTrackOption(
+    val id: String,
+    val trackGroup: TrackGroup,
+    val trackIndex: Int,
+    val label: String,
+    val language: String?,
+    val formatId: String?,
+    val selected: Boolean
+)
+
+private data class SubtitleColorOption(val label: String, val color: Int)
+
+private val subtitleTextColors = listOf(
+    SubtitleColorOption("White", AndroidColor.WHITE),
+    SubtitleColorOption("Yellow", AndroidColor.rgb(255, 230, 128)),
+    SubtitleColorOption("Cyan", AndroidColor.rgb(130, 225, 255)),
+    SubtitleColorOption("Mint", AndroidColor.rgb(147, 240, 190)),
+    SubtitleColorOption("Pink", AndroidColor.rgb(255, 170, 205)),
+    SubtitleColorOption("Black", AndroidColor.BLACK)
+)
+
+private val subtitleBackgroundColors = listOf(
+    SubtitleColorOption("Clear", AndroidColor.TRANSPARENT),
+    SubtitleColorOption("Light", 0x66000000),
+    SubtitleColorOption("Medium", 0x99000000.toInt()),
+    SubtitleColorOption("Strong", 0xDD000000.toInt()),
+    SubtitleColorOption("Navy", 0xCC122033.toInt()),
+    SubtitleColorOption("White", 0xCCFFFFFF.toInt())
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -167,10 +218,42 @@ fun PlayerScreen(
     var retryNonce by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableStateOf(1f) }
-    var subtitlesEnabled by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
     var resumePosition by remember { mutableLongStateOf(0L) }
-    var hasSubtitleTracks by remember { mutableStateOf(false) }
+
+    var subtitleMode by remember { mutableStateOf(SubtitleMode.AUTO) }
+    var subtitleTrackOptions by remember { mutableStateOf<List<SubtitleTrackOption>>(emptyList()) }
+    var selectedSubtitleTrackId by remember { mutableStateOf<String?>(null) }
+    var importedSubtitle by remember { mutableStateOf<SubtitleFileSupport.ImportedSubtitle?>(null) }
+    var subtitleImportError by remember { mutableStateOf<String?>(null) }
+    var isImportingSubtitle by remember { mutableStateOf(false) }
+    var retryWithoutSubtitle by remember { mutableStateOf(false) }
+
+    val subtitlePrefs = remember(context) {
+        context.getSharedPreferences(SUBTITLE_PREFS, android.content.Context.MODE_PRIVATE)
+    }
+    var subtitleTextColor by remember(subtitlePrefs) {
+        mutableIntStateOf(subtitlePrefs.getInt("text_color", DEFAULT_SUBTITLE_TEXT_COLOR))
+    }
+    var subtitleBackgroundColor by remember(subtitlePrefs) {
+        mutableIntStateOf(subtitlePrefs.getInt("background_color", DEFAULT_SUBTITLE_BACKGROUND_COLOR))
+    }
+    var subtitleSizeSp by remember(subtitlePrefs) {
+        mutableFloatStateOf(subtitlePrefs.getFloat("size_sp", DEFAULT_SUBTITLE_SIZE_SP).coerceIn(16f, 36f))
+    }
+    var subtitleFontName by remember(subtitlePrefs) {
+        mutableStateOf(subtitlePrefs.getString("font_name", null))
+    }
+    var subtitleTypeface by remember { mutableStateOf<Typeface?>(null) }
+    var fontImportError by remember { mutableStateOf<String?>(null) }
+    var isImportingFont by remember { mutableStateOf(false) }
+
+    // Player.Listener lives for the lifetime of ExoPlayer. Keep volatile Compose values fresh
+    // without removing/releasing the player whenever subtitle UI state changes.
+    val latestImportedSubtitle by rememberUpdatedState(importedSubtitle)
+    val latestRetryWithoutSubtitle by rememberUpdatedState(retryWithoutSubtitle)
+
+    val coroutineScope = rememberCoroutineScope()
 
     val exoPlayer = remember(context, isOfflinePlayback) {
         val loadControl = DefaultLoadControl.Builder()
@@ -194,6 +277,84 @@ fun PlayerScreen(
                 setHandleAudioBecomingNoisy(true)
                 setPlaybackParameters(PlaybackParameters(1f))
             }
+    }
+
+    LaunchedEffect(Unit) {
+        // A previous process may have been killed before it could clean up its temporary
+        // side-loaded files. No previous PlayerScreen is active at this point.
+        withContext(Dispatchers.IO) { SubtitleFileSupport.cleanupStoredSubtitles(context) }
+        val storedFont = withContext(Dispatchers.IO) { SubtitleFileSupport.findStoredFont(context) }
+        if (storedFont != null) {
+            val loadedTypeface = withContext(Dispatchers.IO) {
+                runCatching { Typeface.createFromFile(storedFont) }.getOrNull()
+            }
+            if (loadedTypeface != null) {
+                subtitleTypeface = loadedTypeface
+            } else {
+                SubtitleFileSupport.removeStoredFont(context)
+                subtitleFontName = null
+            }
+        } else {
+            subtitleFontName = null
+        }
+    }
+
+    LaunchedEffect(subtitleTextColor, subtitleBackgroundColor, subtitleSizeSp, subtitleFontName) {
+        subtitlePrefs.edit()
+            .putInt("text_color", subtitleTextColor)
+            .putInt("background_color", subtitleBackgroundColor)
+            .putFloat("size_sp", subtitleSizeSp.coerceIn(16f, 36f))
+            .apply {
+                if (subtitleFontName.isNullOrBlank()) remove("font_name")
+                else putString("font_name", subtitleFontName)
+            }
+            .apply()
+    }
+
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isImportingSubtitle = true
+                subtitleImportError = null
+                val result = runCatching {
+                    withContext(Dispatchers.IO) { SubtitleFileSupport.importSubtitle(context, uri) }
+                }
+                result.onSuccess { imported ->
+                    importedSubtitle = imported
+                    retryWithoutSubtitle = false
+                    subtitleMode = SubtitleMode.AUTO
+                    selectedSubtitleTrackId = null
+                    resumePosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    retryNonce++
+                    showControls = true
+                }.onFailure { error ->
+                    subtitleImportError = error.message ?: "Could not import the subtitle file."
+                }
+                isImportingSubtitle = false
+            }
+        }
+    }
+
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                isImportingFont = true
+                fontImportError = null
+                val result = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val imported = SubtitleFileSupport.importFont(context, uri)
+                        imported to Typeface.createFromFile(imported.file)
+                    }
+                }
+                result.onSuccess { (imported, typeface) ->
+                    subtitleFontName = imported.displayName
+                    subtitleTypeface = typeface
+                }.onFailure { error ->
+                    fontImportError = error.message ?: "Could not import this font."
+                }
+                isImportingFont = false
+            }
+        }
     }
 
     val loadingComposition by rememberLottieComposition(
@@ -258,6 +419,17 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // A malformed/unsupported side-loaded subtitle must never permanently prevent
+                // the movie itself from playing. Retry once without the optional subtitle.
+                if (latestImportedSubtitle != null && !latestRetryWithoutSubtitle) {
+                    resumePosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    retryWithoutSubtitle = true
+                    subtitleImportError = "Playback failed while an external subtitle was attached. Retrying without it."
+                    isLoading = true
+                    isPlaying = false
+                    retryNonce++
+                    return
+                }
                 playbackError = buildString {
                     append("Playback failed: ")
                     append(error.errorCodeName)
@@ -277,17 +449,69 @@ fun PlayerScreen(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                hasSubtitleTracks = tracks.groups.any { group -> group.type == C.TRACK_TYPE_TEXT && group.length > 0 }
+                val options = buildList {
+                    tracks.groups.forEachIndexed { groupIndex, group ->
+                        if (group.type == C.TRACK_TYPE_TEXT) {
+                            for (trackIndex in 0 until group.length) {
+                                if (!group.isTrackSupported(trackIndex)) continue
+                                val format = group.getTrackFormat(trackIndex)
+                                val language = format.language
+                                    ?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
+                                val rawLabel = format.label?.trim()?.takeIf { it.isNotEmpty() }
+                                val label = listOfNotNull(rawLabel, language?.uppercase(Locale.ROOT))
+                                    .distinct()
+                                    .joinToString(" · ")
+                                    .ifBlank { "Subtitle ${size + 1}" }
+                                add(
+                                    SubtitleTrackOption(
+                                        id = "$groupIndex:$trackIndex:${format.id.orEmpty()}",
+                                        trackGroup = group.mediaTrackGroup,
+                                        trackIndex = trackIndex,
+                                        label = label,
+                                        language = language,
+                                        formatId = format.id,
+                                        selected = group.isTrackSelected(trackIndex)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                subtitleTrackOptions = options
+                selectedSubtitleTrackId = options.firstOrNull { it.selected }?.id
+
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+            SubtitleFileSupport.cleanupStoredSubtitles(context)
         }
     }
 
-    LaunchedEffect(activeSource?.url, retryNonce) {
+    // Keep automatic side-load selection in Compose state rather than inside the long-lived
+    // Player.Listener. That prevents a fast manual track tap from racing a stale AUTO callback.
+    LaunchedEffect(subtitleTrackOptions, importedSubtitle, subtitleMode) {
+        // `importedSubtitle` is backed by Compose's delegated state, so capture a stable local
+        // value before reading its properties; Kotlin cannot smart-cast the delegated property.
+        val activeImportedSubtitle = importedSubtitle ?: return@LaunchedEffect
+        if (subtitleMode != SubtitleMode.AUTO) return@LaunchedEffect
+        val externalOption = subtitleTrackOptions.firstOrNull { it.formatId == EXTERNAL_SUBTITLE_TRACK_ID }
+            ?: subtitleTrackOptions.firstOrNull {
+                it.label.contains(activeImportedSubtitle.displayName, ignoreCase = true)
+            }
+        if (externalOption != null && !externalOption.selected) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .addOverride(TrackSelectionOverride(externalOption.trackGroup, listOf(externalOption.trackIndex)))
+                .build()
+        }
+    }
+
+    LaunchedEffect(activeSource?.url, retryNonce, importedSubtitle, retryWithoutSubtitle) {
         val sourceUrl = activeSource?.url.orEmpty()
         playbackError = null
         duration = 0L
@@ -309,8 +533,37 @@ fun PlayerScreen(
             isPlaying = false
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            subtitleTrackOptions = emptyList()
+            selectedSubtitleTrackId = null
+            if (subtitleMode == SubtitleMode.MANUAL) {
+                // An override belongs to a particular TrackGroup and must not leak to a new source.
+                subtitleMode = SubtitleMode.AUTO
+                selectedSubtitleTrackId = null
+            }
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleMode == SubtitleMode.OFF)
+                .build()
+
+            val subtitleConfigurations = importedSubtitle
+                ?.takeUnless { retryWithoutSubtitle }
+                ?.let { imported ->
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(android.net.Uri.fromFile(imported.file))
+                            .setId(EXTERNAL_SUBTITLE_TRACK_ID)
+                            .setMimeType(imported.mimeType)
+                            .setLanguage("und")
+                            .setLabel(imported.displayName)
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build()
+                    )
+                }
+                .orEmpty()
+
             val mediaItem = MediaItem.Builder()
                 .setUri(mediaUri)
+                .setSubtitleConfigurations(subtitleConfigurations)
                 .apply {
                     OwlyDownloadManager.inferMimeType(sourceUrl, activeSource?.type.orEmpty())?.let {
                         setMimeType(it)
@@ -366,6 +619,7 @@ fun PlayerScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    applySubtitleAppearance(this, subtitleTextColor, subtitleBackgroundColor, subtitleSizeSp, subtitleTypeface)
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -373,6 +627,7 @@ fun PlayerScreen(
                 playerView.player = exoPlayer
                 playerView.useController = false
                 playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                applySubtitleAppearance(playerView, subtitleTextColor, subtitleBackgroundColor, subtitleSizeSp, subtitleTypeface)
             }
         )
 
@@ -401,7 +656,15 @@ fun PlayerScreen(
                 Text("This title couldn't be played", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(message, color = Color.White.copy(alpha = 0.76f), fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { resumePosition = 0L; retryNonce++ }, colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent)) {
+                    Button(
+                        onClick = {
+                            resumePosition = 0L
+                            if (importedSubtitle != null) retryWithoutSubtitle = false
+                            subtitleImportError = null
+                            retryNonce++
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent)
+                    ) {
                         Text("Try again", color = MaterialTheme.colorScheme.onPrimary)
                     }
                     Button(onClick = { navController.popBackStack() }, colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f))) {
@@ -573,6 +836,8 @@ fun PlayerScreen(
                                 modifier = Modifier.fillMaxWidth().clickable {
                                     if (!selected) {
                                         resumePosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                        retryWithoutSubtitle = false
+                                        subtitleImportError = null
                                         activeSource = source
                                     }
                                     showSettings = false
@@ -596,30 +861,344 @@ fun PlayerScreen(
                     }
                 }
 
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("Subtitles", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
                         Text(
                             when {
-                                !hasSubtitleTracks -> "No embedded subtitle track detected"
-                                subtitlesEnabled -> "Subtitles enabled when available"
-                                else -> "Subtitles turned off"
+                                subtitleMode == SubtitleMode.OFF -> "Subtitles are turned off"
+                                retryWithoutSubtitle -> "Subtitle failed to load; video is continuing without it"
+                                subtitleTrackOptions.isEmpty() && importedSubtitle == null -> "No subtitle track is available in this source"
+                                importedSubtitle != null && !retryWithoutSubtitle -> "${importedSubtitle?.displayName} is ready"
+                                subtitleTrackOptions.isNotEmpty() -> "${subtitleTrackOptions.size} available track(s)"
+                                else -> "Choose a subtitle track or add a subtitle file"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = OwlyMuted
                         )
                     }
-                    Switch(
-                        checked = subtitlesEnabled,
-                        enabled = hasSubtitleTracks,
-                        onCheckedChange = { enabled ->
-                            subtitlesEnabled = enabled
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
-                                .build()
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = subtitleMode == SubtitleMode.AUTO,
+                            onClick = {
+                                subtitleMode = SubtitleMode.AUTO
+                                selectedSubtitleTrackId = null
+                                if (retryWithoutSubtitle && importedSubtitle != null) {
+                                    resumePosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    retryWithoutSubtitle = false
+                                    subtitleImportError = null
+                                    retryNonce++
+                                } else {
+                                    subtitleImportError = null
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .build()
+                                }
+                            },
+                            label = { Text("Auto") },
+                            leadingIcon = if (subtitleMode == SubtitleMode.AUTO) ({ Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }) else null
+                        )
+                        FilterChip(
+                            selected = subtitleMode == SubtitleMode.OFF,
+                            onClick = {
+                                subtitleMode = SubtitleMode.OFF
+                                selectedSubtitleTrackId = null
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .build()
+                            },
+                            label = { Text("Off") },
+                            leadingIcon = if (subtitleMode == SubtitleMode.OFF) ({ Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }) else null
+                        )
+                    }
+
+                    if (subtitleTrackOptions.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("Available tracks", style = MaterialTheme.typography.labelLarge, color = OwlyMuted)
+                            subtitleTrackOptions.forEach { option ->
+                                val selected = subtitleMode != SubtitleMode.OFF && selectedSubtitleTrackId == option.id
+                                Surface(
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(13.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        subtitleMode = SubtitleMode.MANUAL
+                                        selectedSubtitleTrackId = option.id
+                                        subtitleImportError = null
+                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                            .buildUpon()
+                                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                            .addOverride(TrackSelectionOverride(option.trackGroup, listOf(option.trackIndex)))
+                                            .build()
+                                    }
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(option.label, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, maxLines = 2)
+                                        if (selected) Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
                         }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(9.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Add subtitle file", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                                    Text("SRT · VTT · TTML · DFXP · ASS · SSA", color = OwlyMuted, style = MaterialTheme.typography.bodySmall)
+                                }
+                                OutlinedButton(
+                                    onClick = { subtitlePicker.launch(arrayOf("*/*")) },
+                                    enabled = !isImportingSubtitle
+                                ) {
+                                    if (isImportingSubtitle) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp), strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (importedSubtitle == null) "Browse" else "Replace")
+                                }
+                            }
+                            importedSubtitle?.let { imported ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = OwlyAccent)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(imported.displayName, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    TextButton(onClick = {
+                                        importedSubtitle = null
+                                        retryWithoutSubtitle = false
+                                        subtitleImportError = null
+                                        selectedSubtitleTrackId = null
+                                        subtitleMode = SubtitleMode.AUTO
+                                        resumePosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                        retryNonce++
+                                    }) { Text("Remove") }
+                                }
+                                if (retryWithoutSubtitle) {
+                                    TextButton(onClick = {
+                                        resumePosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                        subtitleMode = SubtitleMode.AUTO
+                                        retryWithoutSubtitle = false
+                                        subtitleImportError = null
+                                        selectedSubtitleTrackId = null
+                                        retryNonce++
+                                    }) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Retry with subtitle")
+                                    }
+                                }
+                            }
+                            subtitleImportError?.let { error ->
+                                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                androidx.compose.material3.HorizontalDivider()
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Subtitle appearance", style = MaterialTheme.typography.titleMedium, color = OwlyInk)
+                    Surface(
+                        color = Color(subtitleBackgroundColor),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                    ) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.Text(
+                                "Subtitle preview · نمونه زیرنویس",
+                                color = Color(subtitleTextColor),
+                                fontSize = subtitleSizeSp.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = subtitleTypeface?.let { FontFamily(it) } ?: FontFamily.Default,
+                                maxLines = 2
+                            )
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Text size", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+                            Text("${subtitleSizeSp.toInt()} sp", color = OwlyMuted, style = MaterialTheme.typography.labelMedium)
+                        }
+                        Slider(
+                            value = subtitleSizeSp,
+                            onValueChange = { subtitleSizeSp = it.coerceIn(16f, 36f) },
+                            valueRange = 16f..36f,
+                            steps = 19,
+                            colors = SliderDefaults.colors(thumbColor = OwlyAccent, activeTrackColor = OwlyAccent)
+                        )
+                    }
+
+                    SubtitleColorSelector(
+                        title = "Text color",
+                        selectedColor = subtitleTextColor,
+                        options = subtitleTextColors,
+                        onSelect = { subtitleTextColor = it }
                     )
+                    SubtitleColorSelector(
+                        title = "Background color",
+                        selectedColor = subtitleBackgroundColor,
+                        options = subtitleBackgroundColors,
+                        onSelect = { subtitleBackgroundColor = it }
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Custom font", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+                                Text(
+                                    subtitleFontName ?: "Use the player's default font",
+                                    color = OwlyMuted,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { fontPicker.launch(arrayOf("*/*")) },
+                                enabled = !isImportingFont
+                            ) {
+                                if (isImportingFont) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp), strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.FontDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (subtitleFontName == null) "Upload" else "Change")
+                            }
+                        }
+                        if (subtitleFontName != null) {
+                            TextButton(onClick = {
+                                SubtitleFileSupport.removeStoredFont(context)
+                                subtitleTypeface = null
+                                subtitleFontName = null
+                                fontImportError = null
+                            }) { Text("Remove custom font") }
+                        }
+                        fontImportError?.let { error ->
+                            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    TextButton(onClick = {
+                        subtitleTextColor = DEFAULT_SUBTITLE_TEXT_COLOR
+                        subtitleBackgroundColor = DEFAULT_SUBTITLE_BACKGROUND_COLOR
+                        subtitleSizeSp = DEFAULT_SUBTITLE_SIZE_SP
+                        SubtitleFileSupport.removeStoredFont(context)
+                        subtitleTypeface = null
+                        subtitleFontName = null
+                        fontImportError = null
+                    }) {
+                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reset appearance")
+                    }
+                }
+
+            }
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun applySubtitleAppearance(
+    playerView: PlayerView,
+    textColor: Int,
+    backgroundColor: Int,
+    sizeSp: Float,
+    typeface: Typeface?
+) {
+    playerView.subtitleView?.apply {
+        // Ignore styling embedded in SRT/ASS/TTML cues so the user's settings are consistent.
+        setApplyEmbeddedStyles(false)
+        setApplyEmbeddedFontSizes(false)
+        setStyle(
+            CaptionStyleCompat(
+                textColor,
+                backgroundColor,
+                AndroidColor.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                if (textColor == AndroidColor.BLACK) AndroidColor.WHITE else AndroidColor.BLACK,
+                typeface
+            )
+        )
+        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp.coerceIn(16f, 36f))
+        setBottomPaddingFraction(0.08f)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubtitleColorSelector(
+    title: String,
+    selectedColor: Int,
+    options: List<SubtitleColorOption>,
+    onSelect: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { option ->
+                val selected = selectedColor == option.color
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(option.color) }
+                        .padding(3.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(option.color))
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) OwlyAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            val checkTint = if (
+                                option.color == AndroidColor.WHITE || option.color == AndroidColor.TRANSPARENT
+                            ) Color.Black else Color.White
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = checkTint,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    Text(option.label, color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

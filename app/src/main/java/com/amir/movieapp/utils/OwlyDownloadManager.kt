@@ -7,6 +7,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.PlaceholderDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -63,21 +65,28 @@ object OwlyDownloadManager {
         ).also { mediaCache = it }
     }
 
-    /** Read-through for online playback; read-only when forceOffline is true. */
+    /**
+     * Read-through for online playback and cache-only for network media during offline playback.
+     * DefaultDataSource also routes app-owned file:// subtitle files to FileDataSource. In
+     * offline mode only the HTTP fallback is replaced with PlaceholderDataSource, so importing
+     * a local subtitle never accidentally re-enables network access for an offline video.
+     */
     fun playbackDataSourceFactory(context: Context, forceOffline: Boolean): DataSource.Factory {
-        val factory = CacheDataSource.Factory()
-            .setCache(getCache(context))
-            .setCacheWriteDataSinkFactory(null)
-
-        if (!forceOffline) {
-            val upstream = DefaultHttpDataSource.Factory()
+        val appContext = context.applicationContext
+        val httpFallback: DataSource.Factory = if (forceOffline) {
+            PlaceholderDataSource.FACTORY
+        } else {
+            DefaultHttpDataSource.Factory()
                 .setUserAgent("OwlyMovie/1.0")
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(20_000)
                 .setReadTimeoutMs(30_000)
-            factory.setUpstreamDataSourceFactory(upstream)
         }
-        return factory
+        val upstream = DefaultDataSource.Factory(appContext, httpFallback)
+        return CacheDataSource.Factory()
+            .setCache(getCache(appContext))
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(upstream)
     }
 
     @Synchronized
