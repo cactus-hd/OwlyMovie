@@ -106,8 +106,9 @@ fun DetailsScreen(
     val context = LocalContext.current
     val state = movieViewModel.state
     val isSeries = type == "serie"
-    val currentMovie = remember(state.movies, state.watchlistMovies, state.searchResults, state.recommendationPool, id, type) {
+    val currentMovie = remember(state.movies, state.resolvedMovies, state.watchlistMovies, state.searchResults, state.recommendationPool, id, type) {
         state.movies.firstOrNull { it.id == id && it.type == type }
+            ?: state.resolvedMovies.firstOrNull { it.id == id && it.type == type }
             ?: state.watchlistMovies.firstOrNull { it.id == id && it.type == type }
             ?: state.searchResults.firstOrNull { it.id == id && it.type == type }?.toMovie()
             ?: state.recommendationPool.firstOrNull { it.id == id && it.type == type }
@@ -198,6 +199,11 @@ fun DetailsScreen(
         movieViewModel.loadMovieDetails(id, isSeries)
     }
 
+    // Fetch third-party credits only when the user opens the Cast & Crew tab.
+    LaunchedEffect(id, type, currentMovie.title, currentMovie.year, selectedTab) {
+        if (selectedTab == 1) movieViewModel.loadTitleCredits(currentMovie)
+    }
+
     fun playSources(title: String, sources: List<Source>) {
         val valid = sources.orEmpty().filter {
             val url = it.url.orEmpty().trim()
@@ -263,7 +269,7 @@ fun DetailsScreen(
             }
 
             item(key = "detail_tabs") {
-                val tabTitles = listOf(if (isSeries) "Episodes" else "Watch", "Suggested", "About")
+                val tabTitles = listOf(if (isSeries) "Episodes" else "Watch", "Cast & Crew", "Suggested", "About")
                 TabRow(
                     selectedTabIndex = selectedTab.coerceIn(tabTitles.indices),
                     containerColor = OwlyBackground,
@@ -320,7 +326,21 @@ fun DetailsScreen(
                         }
                     }
                 }
-                1 -> {
+                1 -> item(key = "cast_crew_content") {
+                    val creditsKey = "${currentMovie.type}_${currentMovie.id}_${currentMovie.title}_${currentMovie.year}"
+                    val creditsBelongToThisTitle = state.peopleCreditsKey == creditsKey
+                    CastCrewSection(
+                        credits = state.peopleCredits.takeIf { creditsBelongToThisTitle },
+                        isLoading = (!creditsBelongToThisTitle && currentMovie.title != "Title unavailable") ||
+                            (creditsBelongToThisTitle && state.isPeopleCreditsLoading),
+                        error = state.peopleCreditsError.takeIf { creditsBelongToThisTitle },
+                        onRetry = { movieViewModel.retryTitleCredits(currentMovie) },
+                        onPersonClick = { person ->
+                            navController.navigate("Person screen/${person.wikidataId}/${person.role.replace(' ', '_')}")
+                        }
+                    )
+                }
+                2 -> {
                     if (suggestedMovies.isEmpty()) {
                         item(key = "suggested_empty") {
                             DetailEmptyState("No suggestions yet", "More titles will appear here as the catalogue loads.")

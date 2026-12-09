@@ -142,6 +142,20 @@ fun navigation(
                     movieViewModel = movieViewModel
                 )
             }
+            composable(
+                route = "Person screen/{personId}/{role}",
+                arguments = listOf(
+                    navArgument("personId") { type = NavType.StringType },
+                    navArgument("role") { type = NavType.StringType; defaultValue = "cast" }
+                )
+            ) { entry ->
+                PersonScreen(
+                    navController = navController,
+                    personId = entry.arguments?.getString("personId").orEmpty(),
+                    role = entry.arguments?.getString("role") ?: "cast",
+                    movieViewModel = movieViewModel
+                )
+            }
             composable("Player screen") {
                 val sourceEntry = navController.previousBackStackEntry
                 PlayerScreen(

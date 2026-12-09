@@ -13,6 +13,9 @@ import com.amir.movieapp.models.Movie
 import com.amir.movieapp.models.Poster
 import com.amir.movieapp.models.Season
 import com.amir.movieapp.models.Series
+import com.amir.movieapp.people.PeopleRepository
+import com.amir.movieapp.people.TitleCredits
+import com.amir.movieapp.people.PersonPageData
 import com.amir.movieapp.models.isAllowedCatalogueItem
 import com.amir.movieapp.repository.GenreRepository
 import com.amir.movieapp.repository.MovieRepository
@@ -34,6 +37,7 @@ class MovieViewModel : ViewModel() {
     private val genreRepository = GenreRepository()
     private val searchRepository = SearchRepository()
     private val seasonsRepository = SeasonsRepository()
+    private val peopleRepository = PeopleRepository()
 
     var state by mutableStateOf(ScreenState())
         private set
@@ -42,6 +46,10 @@ class MovieViewModel : ViewModel() {
     private var contentJob: Job? = null
     private var detailsJob: Job? = null
     private var recommendationPoolJob: Job? = null
+    private var peopleCreditsJob: Job? = null
+    private var personPageJob: Job? = null
+    private var peopleCreditsRequestKey: String? = null
+    private var personPageRequestKey: String? = null
     private var recommendationPoolLoaded = false
     private var contentRequestVersion = 0
     private var consecutiveFilteredPages = 0
@@ -234,6 +242,131 @@ class MovieViewModel : ViewModel() {
         }
     }
 
+    fun loadTitleCredits(movie: Movie) {
+        if (movie.id <= 0 || movie.title.isBlank() || movie.title == "Title unavailable") return
+        val requestKey = "${movie.type}_${movie.id}_${movie.title}_${movie.year}"
+        if (peopleCreditsRequestKey == requestKey &&
+            (state.isPeopleCreditsLoading || state.peopleCredits != null || state.peopleCreditsError != null)
+        ) return
+
+        peopleCreditsJob?.cancel()
+        peopleCreditsRequestKey = requestKey
+        state = state.copy(
+            peopleCreditsKey = requestKey,
+            peopleCredits = null,
+            isPeopleCreditsLoading = true,
+            peopleCreditsError = null
+        )
+        peopleCreditsJob = viewModelScope.launch {
+            try {
+                val result = peopleRepository.getTitleCredits(movie.title, movie.year, movie.type)
+                if (peopleCreditsRequestKey == requestKey) {
+                    state = state.copy(
+                        peopleCredits = result,
+                        isPeopleCreditsLoading = false,
+                        peopleCreditsError = if (result == null) {
+                            "Cast and crew information could not be matched for this title."
+                        } else null
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (peopleCreditsRequestKey == requestKey) {
+                    state = state.copy(
+                        isPeopleCreditsLoading = false,
+                        peopleCreditsError = error.message ?: "Could not load cast and crew."
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryTitleCredits(movie: Movie) {
+        peopleCreditsRequestKey = null
+        loadTitleCredits(movie)
+    }
+
+    fun loadPersonPage(wikidataId: String, role: String) {
+        val requestKey = "${wikidataId.uppercase()}_${role.lowercase()}"
+        if (personPageRequestKey == requestKey &&
+            (state.isPersonPageLoading || state.personPage != null || state.personPageError != null)
+        ) return
+
+        personPageJob?.cancel()
+        personPageRequestKey = requestKey
+        state = state.copy(
+            personPageKey = requestKey,
+            personPage = null,
+            isPersonPageLoading = true,
+            personPageError = null
+        )
+        personPageJob = viewModelScope.launch {
+            try {
+                val result = peopleRepository.getPersonPage(wikidataId, role)
+                if (personPageRequestKey == requestKey) {
+                    state = state.copy(
+                        personPage = result,
+                        isPersonPageLoading = false,
+                        personPageError = if (result == null) "Person information is not available right now." else null
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (personPageRequestKey == requestKey) {
+                    state = state.copy(
+                        isPersonPageLoading = false,
+                        personPageError = error.message ?: "Could not load this profile."
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryPersonPage(wikidataId: String, role: String) {
+        personPageRequestKey = null
+        loadPersonPage(wikidataId, role)
+    }
+
+    suspend fun findCatalogueMovie(title: String, year: Int?, contentType: String): Movie? {
+        // Without a source year we cannot safely distinguish remakes with the same title.
+        // The caller will open the external IMDb/Wikidata record instead of guessing.
+        if (year == null || year <= 0) return null
+        val normalizedType = if (contentType.equals("series", true) || contentType.equals("serie", true)) "serie" else "movie"
+        val normalizedTitle = PeopleRepository.normalizeTitle(title)
+        val localItems = (state.movies + state.resolvedMovies + state.watchlistMovies + state.recommendationPool + state.searchResults.map { it.toMovie() })
+            .distinctBy { "${it.type}_${it.id}" }
+        val localMatches = localItems.filter { item ->
+            val itemType = if (item.type.equals("serie", true) || item.type.equals("series", true)) "serie" else "movie"
+            itemType == normalizedType &&
+                PeopleRepository.normalizeTitle(item.title) == normalizedTitle &&
+                PeopleRepository.isYearCompatible(year, item.year)
+        }
+        // If more than one catalogue item matches, do not guess which remake/version was meant.
+        localMatches.singleOrNull()?.let { return it }
+
+        return try {
+            val matches = searchRepository.search(title).posters
+            val posterMatches = matches.filter { poster ->
+                val posterType = if (poster.type.equals("serie", true) || poster.type.equals("series", true)) "serie" else "movie"
+                posterType == normalizedType &&
+                    PeopleRepository.normalizeTitle(poster.title) == normalizedTitle &&
+                    PeopleRepository.isYearCompatible(year, poster.year)
+            }
+            posterMatches.singleOrNull()?.toMovie()?.also { resolved ->
+                state = state.copy(
+                    resolvedMovies = (state.resolvedMovies.filterNot { it.id == resolved.id && it.type == resolved.type } + resolved)
+                        .takeLast(20)
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun setDetailsMovie(movie: Movie) {
         state = state.copy(selectedMovie = movie)
     }
@@ -324,6 +457,7 @@ data class ScreenState(
     val genres: List<Genre> = emptyList(),
     val filterType: FilterType = FilterType.DEFAULT,
     val movies: List<Movie> = emptyList(),
+    val resolvedMovies: List<Movie> = emptyList(),
     val watchlistMovies: List<Movie> = emptyList(),
     val lastWatchedMovie: Movie? = null,
     val recommendationPool: List<Movie> = emptyList(),
@@ -340,5 +474,13 @@ data class ScreenState(
     val selectedSeries: Series? = null,
     val seasons: List<Season> = emptyList(),
     val isDetailsLoading: Boolean = false,
-    val detailsError: String? = null
+    val detailsError: String? = null,
+    val peopleCreditsKey: String? = null,
+    val peopleCredits: TitleCredits? = null,
+    val isPeopleCreditsLoading: Boolean = false,
+    val peopleCreditsError: String? = null,
+    val personPageKey: String? = null,
+    val personPage: PersonPageData? = null,
+    val isPersonPageLoading: Boolean = false,
+    val personPageError: String? = null
 )
