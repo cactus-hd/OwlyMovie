@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.amir.movieapp.people.FilmographyItem
 import com.amir.movieapp.people.PersonCredit
 import com.amir.movieapp.people.PersonPageData
@@ -63,6 +66,25 @@ import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
 import kotlinx.coroutines.launch
+
+/**
+ * Wikimedia may reject Coil's default okhttp user-agent on some image endpoints.
+ * Keep the request scoped to the people screens and use an identifiable app UA.
+ */
+@Composable
+private fun rememberPeopleImageRequest(url: String?): ImageRequest? {
+    val context = LocalContext.current
+    return remember(context, url) {
+        url?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }?.let { imageUrl ->
+            ImageRequest.Builder(context)
+                .data(imageUrl)
+                .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android) OWLY-Android/1.0")
+                .setHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+                .crossfade(160)
+                .build()
+        }
+    }
+}
 
 @Composable
 fun CastCrewSection(
@@ -172,6 +194,12 @@ private fun PeopleHorizontalSection(
 
 @Composable
 private fun PersonCreditCard(person: PersonCredit, onClick: () -> Unit) {
+    var useFallbackImage by remember(person.imageUrl, person.fallbackImageUrl) {
+        mutableStateOf(person.imageUrl.isNullOrBlank() && !person.fallbackImageUrl.isNullOrBlank())
+    }
+    val imageUrl = if (useFallbackImage) person.fallbackImageUrl else person.imageUrl
+    val imageRequest = rememberPeopleImageRequest(imageUrl)
+    var imageFailed by remember(imageUrl) { mutableStateOf(false) }
     Column(
         modifier = Modifier.width(116.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -180,14 +208,19 @@ private fun PersonCreditCard(person: PersonCredit, onClick: () -> Unit) {
             modifier = Modifier.fillMaxWidth().height(136.dp).clip(RoundedCornerShape(13.dp)).background(OwlySurfaceSoft),
             contentAlignment = Alignment.Center
         ) {
-            if (!person.imageUrl.isNullOrBlank()) {
+            if (!imageUrl.isNullOrBlank() && !imageFailed) {
                 AsyncImage(
-                    model = person.imageUrl,
+                    model = imageRequest ?: imageUrl,
                     contentDescription = person.name,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    onError = {
+                        if (!useFallbackImage && !person.fallbackImageUrl.isNullOrBlank()) useFallbackImage = true
+                        else imageFailed = true
+                    }
                 )
-            } else {
+            }
+            if (imageUrl.isNullOrBlank() || imageFailed) {
                 Surface(color = OwlyAccent.copy(alpha = 0.13f), shape = CircleShape, modifier = Modifier.size(54.dp)) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(person.name.firstOrNull()?.uppercase() ?: "?", color = OwlyAccent, style = MaterialTheme.typography.headlineSmall)
@@ -281,6 +314,7 @@ fun PersonScreen(
                             FilmographySection(
                                 items = personPage.filmography,
                                 openingWorkId = openingWorkId,
+                                movieViewModel = movieViewModel,
                                 onWorkClick = { work ->
                                     if (openingWorkId == null) {
                                         openingWorkId = work.id
@@ -374,7 +408,11 @@ fun PersonScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text("Photo source · Wikimedia Commons", color = OwlyAccent, style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                    if (url.contains("commons.wikimedia.org", ignoreCase = true)) "Photo source · Wikimedia Commons" else "Photo source · Wikipedia",
+                                    color = OwlyAccent,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(14.dp))
                                 }
                             }
@@ -403,17 +441,28 @@ private fun PersonHero(
     isLoading: Boolean,
     onBack: () -> Unit
 ) {
+    var useFallbackImage by remember(data?.person?.imageUrl, data?.person?.fallbackImageUrl) {
+        mutableStateOf(data?.person?.imageUrl.isNullOrBlank() && !data?.person?.fallbackImageUrl.isNullOrBlank())
+    }
+    val heroImageUrl = if (useFallbackImage) data?.person?.fallbackImageUrl else data?.person?.imageUrl
+    val heroImageRequest = rememberPeopleImageRequest(heroImageUrl)
+    var imageFailed by remember(heroImageUrl) { mutableStateOf(false) }
     Box(
         modifier = Modifier.fillMaxWidth().height(350.dp).background(Color(0xFF11151D))
     ) {
-        if (!data?.person?.imageUrl.isNullOrBlank()) {
+        if (!heroImageUrl.isNullOrBlank() && !imageFailed) {
             AsyncImage(
-                model = data?.person?.imageUrl,
+                model = heroImageRequest ?: heroImageUrl,
                 contentDescription = data?.person?.name,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                contentScale = ContentScale.Crop,
+                onError = {
+                    if (!useFallbackImage && !data?.person?.fallbackImageUrl.isNullOrBlank()) useFallbackImage = true
+                    else imageFailed = true
+                }
             )
-        } else {
+        }
+        if (heroImageUrl.isNullOrBlank() || imageFailed) {
             Surface(
                 color = OwlyAccent.copy(alpha = 0.16f),
                 shape = CircleShape,
@@ -540,6 +589,7 @@ private fun PersonOverview(data: PersonPageData) {
 private fun FilmographySection(
     items: List<FilmographyItem>,
     openingWorkId: String?,
+    movieViewModel: MovieViewModel,
     onWorkClick: (FilmographyItem) -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
@@ -553,6 +603,17 @@ private fun FilmographySection(
             horizontalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             items(items, key = { it.id }) { item ->
+                LaunchedEffect(item.id, item.title, item.year, item.contentType) {
+                    movieViewModel.loadFilmographyPoster(item)
+                }
+                val cataloguePoster = movieViewModel.state.filmographyPosterUrls[item.id]
+                var useCataloguePoster by remember(cataloguePoster, item.posterUrl) {
+                    mutableStateOf(!cataloguePoster.isNullOrBlank())
+                }
+                val posterUrl = if (useCataloguePoster) cataloguePoster?.takeIf { it.isNotBlank() } ?: item.posterUrl else item.posterUrl
+                val showingCataloguePoster = useCataloguePoster && !cataloguePoster.isNullOrBlank() && posterUrl == cataloguePoster
+                val posterImageRequest = rememberPeopleImageRequest(posterUrl)
+                var imageFailed by remember(posterUrl) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier.width(132.dp).clip(RoundedCornerShape(14.dp))
                         .clickable(enabled = openingWorkId == null, onClick = { onWorkClick(item) }),
@@ -562,15 +623,23 @@ private fun FilmographySection(
                         modifier = Modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(13.dp)).background(OwlySurfaceSoft),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!item.posterUrl.isNullOrBlank()) {
+                        if (!posterUrl.isNullOrBlank() && !imageFailed) {
                             AsyncImage(
-                                model = item.posterUrl,
+                                model = posterImageRequest ?: posterUrl,
                                 contentDescription = item.title,
                                 modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
+                                contentScale = ContentScale.Crop,
+                                onError = {
+                                    if (showingCataloguePoster && !item.posterUrl.isNullOrBlank() && item.posterUrl != posterUrl) {
+                                        useCataloguePoster = false
+                                    } else {
+                                        imageFailed = true
+                                    }
+                                }
                             )
-                        } else {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = OwlyMuted, modifier = Modifier.size(28.dp))
+                        }
+                        if (posterUrl.isNullOrBlank() || imageFailed) {
+                            Icon(Icons.Rounded.Movie, contentDescription = null, tint = OwlyMuted, modifier = Modifier.size(30.dp))
                         }
                         if (openingWorkId == item.id) {
                             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.46f)), contentAlignment = Alignment.Center) {
@@ -583,7 +652,7 @@ private fun FilmographySection(
                         item.year?.let { Text(it.toString(), color = OwlyMuted, style = MaterialTheme.typography.labelSmall) }
                         Text(item.role, color = OwlyAccent, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
-                    item.posterSourceUrl?.let { sourceUrl ->
+                    item.posterSourceUrl?.takeIf { !showingCataloguePoster }?.let { sourceUrl ->
                         Row(
                             modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
                                 runCatching { uriHandler.openUri(sourceUrl) }

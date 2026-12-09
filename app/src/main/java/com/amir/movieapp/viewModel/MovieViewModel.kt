@@ -16,6 +16,7 @@ import com.amir.movieapp.models.Series
 import com.amir.movieapp.people.PeopleRepository
 import com.amir.movieapp.people.TitleCredits
 import com.amir.movieapp.people.PersonPageData
+import com.amir.movieapp.people.FilmographyItem
 import com.amir.movieapp.models.isAllowedCatalogueItem
 import com.amir.movieapp.repository.GenreRepository
 import com.amir.movieapp.repository.MovieRepository
@@ -50,6 +51,8 @@ class MovieViewModel : ViewModel() {
     private var personPageJob: Job? = null
     private var peopleCreditsRequestKey: String? = null
     private var personPageRequestKey: String? = null
+    private val filmographyPosterJobs = mutableMapOf<String, Job>()
+    private val attemptedFilmographyPosterLookups = mutableSetOf<String>()
     private var recommendationPoolLoaded = false
     private var contentRequestVersion = 0
     private var consecutiveFilteredPages = 0
@@ -367,6 +370,73 @@ class MovieViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Resolve a filmography card to OWLY's own catalogue poster on demand.
+     * The LazyRow calls this only for cards close to the viewport, avoiding dozens
+     * of search requests when a long filmography is opened.
+     */
+    fun loadFilmographyPoster(item: FilmographyItem) {
+        val key = item.id
+        if (key.isBlank() || key in attemptedFilmographyPosterLookups || filmographyPosterJobs[key]?.isActive == true) return
+
+        val normalizedType = if (
+            item.contentType.equals("serie", true) || item.contentType.equals("series", true) || item.contentType.equals("tv", true)
+        ) "serie" else "movie"
+        val normalizedTitle = PeopleRepository.normalizeTitle(item.title)
+
+        val localMatches = (
+            state.movies + state.resolvedMovies + state.watchlistMovies + state.recommendationPool +
+                state.searchResults.map { it.toMovie() }
+            ).distinctBy { "${it.type}_${it.id}" }.filter { movie ->
+                val movieType = if (movie.type.equals("serie", true) || movie.type.equals("series", true)) "serie" else "movie"
+                movieType == normalizedType &&
+                    PeopleRepository.normalizeTitle(movie.title) == normalizedTitle &&
+                    PeopleRepository.isYearCompatible(item.year, movie.year)
+            }
+
+        val localPoster = localMatches.singleOrNull()?.let { movie ->
+            movie.image.takeIf { it.isNotBlank() } ?: movie.cover.takeIf { it.isNotBlank() }
+        }
+        if (!localPoster.isNullOrBlank()) {
+            attemptedFilmographyPosterLookups += key
+            state = state.copy(filmographyPosterUrls = state.filmographyPosterUrls + (key to localPoster))
+            return
+        }
+
+        attemptedFilmographyPosterLookups += key
+        filmographyPosterJobs[key] = viewModelScope.launch {
+            try {
+                val matches = searchRepository.search(item.title).posters.filter { poster ->
+                    val posterType = if (
+                        poster.type.equals("serie", true) || poster.type.equals("series", true) || poster.type.equals("tv", true)
+                    ) "serie" else "movie"
+                    posterType == normalizedType &&
+                        PeopleRepository.normalizeTitle(poster.title) == normalizedTitle &&
+                        PeopleRepository.isYearCompatible(item.year, poster.year)
+                }
+                val poster = matches.singleOrNull()
+                val catalogueMovie = poster?.toMovie()
+                val posterUrl = catalogueMovie?.image?.takeIf { it.isNotBlank() }
+                    ?: catalogueMovie?.cover?.takeIf { it.isNotBlank() }
+                    ?: ""
+                state = state.copy(
+                    resolvedMovies = if (catalogueMovie != null) {
+                        (state.resolvedMovies.filterNot { it.id == catalogueMovie.id && it.type == catalogueMovie.type } + catalogueMovie).takeLast(20)
+                    } else state.resolvedMovies,
+                    filmographyPosterUrls = state.filmographyPosterUrls + (key to posterUrl)
+                )
+            } catch (cancelled: CancellationException) {
+                attemptedFilmographyPosterLookups.remove(key)
+                throw cancelled
+            } catch (_: Exception) {
+                // Store an empty result to prevent repeated failing lookups on recomposition.
+                state = state.copy(filmographyPosterUrls = state.filmographyPosterUrls + (key to ""))
+            } finally {
+                filmographyPosterJobs.remove(key)
+            }
+        }
+    }
+
     fun setDetailsMovie(movie: Movie) {
         state = state.copy(selectedMovie = movie)
     }
@@ -482,5 +552,6 @@ data class ScreenState(
     val personPageKey: String? = null,
     val personPage: PersonPageData? = null,
     val isPersonPageLoading: Boolean = false,
-    val personPageError: String? = null
+    val personPageError: String? = null,
+    val filmographyPosterUrls: Map<String, String> = emptyMap()
 )

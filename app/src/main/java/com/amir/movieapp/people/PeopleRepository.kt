@@ -36,6 +36,8 @@ class PeopleRepository {
     private val personCache = ConcurrentHashMap<String, CacheEntry<PersonProfile>>()
     private val filmographyCache = ConcurrentHashMap<String, CacheEntry<List<FilmographyItem>>>()
     private val collaboratorCache = ConcurrentHashMap<String, CacheEntry<List<PersonCredit>>>()
+    private val commonsImageCache = ConcurrentHashMap<String, CacheEntry<String>>()
+    private val wikipediaImageCache = ConcurrentHashMap<String, CacheEntry<String>>()
 
     @Volatile
     private var wikimediaCooldownUntilMillis: Long = 0L
@@ -215,7 +217,7 @@ class PeopleRepository {
     private fun fetchCredits(candidate: WikidataTitleCandidate): TitleCredits? {
         if (!WIKIDATA_ID.matches(candidate.wikidataId)) return null
         val query = """
-            SELECT ?person ?personLabel ?personDescription ?imdb ?img ?role WHERE {
+            SELECT ?person ?personLabel ?personDescription ?imdb ?img ?article ?role WHERE {
               VALUES ?film { wd:${candidate.wikidataId} }
               { ?film wdt:P161 ?person . BIND("cast" AS ?role) }
               UNION { ?film wdt:P57 ?person . BIND("director" AS ?role) }
@@ -228,12 +230,22 @@ class PeopleRepository {
               UNION { ?film wdt:P2515 ?person . BIND("costume designer" AS ?role) }
               OPTIONAL { ?person wdt:P345 ?imdb }
               OPTIONAL { ?person wdt:P18 ?img }
+              OPTIONAL { ?article schema:about ?person ; schema:isPartOf <https://en.wikipedia.org/> . }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
             LIMIT 120
         """.trimIndent()
         val bindings = sparqlBindings(query) ?: return null
-        val people = bindings.mapNotNull { row -> row.toCredit() }
+        // P18 is a Commons file reference, not a guaranteed direct image URL. Resolve it
+        // through MediaWiki imageinfo so Coil receives the actual upload.wikimedia.org
+        // thumbnail URL rather than a Special:FilePath redirect.
+        val imageUrls = resolveCommonsImages(bindings.mapNotNull { it.value("img") }, 480)
+        val wikipediaImages = resolveWikipediaThumbnails(bindings.mapNotNull { it.value("article") }, 480)
+        val people = bindings.mapNotNull { row ->
+            val commonsImage = resolveCommonsImage(row.value("img"), imageUrls)
+            val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
+            row.toCredit(imageUrl = commonsImage ?: wikipediaImage, fallbackImageUrl = if (commonsImage != null) wikipediaImage else null)
+        }
         if (people.isEmpty()) return null
 
         return TitleCredits(
@@ -264,18 +276,27 @@ class PeopleRepository {
         val row = sparqlBindings(query)?.firstOrNull() ?: return null
         val name = row.value("personLabel")?.takeIf { it.isNotBlank() && it != wikidataId } ?: return null
         val articleUrl = row.value("article")
-        val wikiTitle = articleUrl?.substringAfter("/wiki/")?.takeIf { it.isNotBlank() }
-            ?.let { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) }
+        val wikiTitle = wikipediaPageTitle(articleUrl)
         val wiki = wikiTitle?.let { fetchWikipediaSummary(it) }
-        val image = commonsImage(row.value("img"), 500)
+        val profileImageMap = resolveCommonsImages(listOfNotNull(row.value("img")), 700)
+        val commonsImage = resolveCommonsImage(row.value("img"), profileImageMap)
+        val summaryThumbnail = normalizeWikimediaImageUrl(
+            wiki?.optJSONObject("thumbnail")?.optString("source")
+        )
+        val wikipediaThumbnail = summaryThumbnail ?: resolvedWikipediaThumbnail(
+            articleUrl,
+            resolveWikipediaThumbnails(listOfNotNull(articleUrl), 700)
+        )
+        val image = commonsImage ?: wikipediaThumbnail
 
         return PersonProfile(
             wikidataId = wikidataId,
             name = name,
             description = row.value("personDescription"),
-            // Prefer a Commons image with a direct file-page attribution. If no Commons
-            // image is linked from Wikidata, use the neutral in-app placeholder.
+            // Prefer a canonical Commons thumbnail; fall back to the English Wikipedia
+            // page thumbnail when Wikidata has no usable Commons image.
             imageUrl = image,
+            fallbackImageUrl = if (commonsImage != null) wikipediaThumbnail else null,
             born = row.value("birth")?.take(10),
             died = row.value("death")?.take(10),
             imdbId = row.value("imdb")?.takeIf(IMDB_NAME_ID::matches),
@@ -283,13 +304,18 @@ class PeopleRepository {
             wikipediaUrl = wiki?.optJSONObject("content_urls")?.optJSONObject("desktop")?.optString("page")
                 ?.takeIf(String::isNotBlank) ?: articleUrl,
             biography = wiki?.optString("extract")?.takeIf(String::isNotBlank),
-            imageSourceUrl = commonsFilePage(row.value("img"))
+            imageSourceUrl = if (commonsImage != null) {
+                commonsFilePage(row.value("img"))
+            } else if (wikipediaThumbnail != null) {
+                wiki?.optJSONObject("content_urls")?.optJSONObject("desktop")?.optString("page")
+                    ?.takeIf { it.startsWith("https://en.wikipedia.org/") }
+            } else null
         )
     }
 
     private fun fetchFilmography(wikidataId: String): List<FilmographyItem>? {
         val query = """
-            SELECT DISTINCT ?work ?workLabel ?workDate ?imdb ?image ?role ?contentType WHERE {
+            SELECT DISTINCT ?work ?workLabel ?workDate ?imdb ?image ?article ?role ?contentType WHERE {
               { ?work wdt:P161 wd:$wikidataId . BIND("Actor" AS ?role) }
               UNION { ?work wdt:P57 wd:$wikidataId . BIND("Director" AS ?role) }
               UNION { ?work wdt:P58 wd:$wikidataId . BIND("Writer" AS ?role) }
@@ -308,6 +334,7 @@ class PeopleRepository {
               OPTIONAL { ?work wdt:P571 ?inception }
               OPTIONAL { ?work wdt:P345 ?imdb }
               OPTIONAL { ?work wdt:P18 ?image }
+              OPTIONAL { ?article schema:about ?work ; schema:isPartOf <https://en.wikipedia.org/> . }
               BIND(COALESCE(?releaseDate, ?startDate, ?inception) AS ?workDate)
               BIND(
                 IF(EXISTS { ?work wdt:P31/wdt:P279* wd:Q5398426 }, "series", "movie")
@@ -319,12 +346,16 @@ class PeopleRepository {
             LIMIT 50
         """.trimIndent()
         val bindings = sparqlBindings(query) ?: return null
+        val imageUrls = resolveCommonsImages(bindings.mapNotNull { it.value("image") }, 360)
+        val wikipediaImages = resolveWikipediaThumbnails(bindings.mapNotNull { it.value("article") }, 360)
         return bindings.mapNotNull { row ->
             val name = row.value("workLabel")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val workImdbId = row.value("imdb")?.takeIf(IMDB_TITLE_ID::matches)
             val id = workImdbId ?: row.value("work")?.substringAfterLast('/') ?: return@mapNotNull null
             val year = row.value("workDate")?.take(4)?.toIntOrNull()
-            val image = commonsImage(row.value("image"), 300)
+            val commonsImage = resolveCommonsImage(row.value("image"), imageUrls)
+            val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
+            val image = commonsImage ?: wikipediaImage
             FilmographyItem(
                 id = id,
                 title = name,
@@ -332,7 +363,7 @@ class PeopleRepository {
                 role = row.value("role") ?: "Contributor",
                 contentType = row.value("contentType") ?: "movie",
                 posterUrl = image,
-                posterSourceUrl = commonsFilePage(row.value("image")),
+                posterSourceUrl = if (commonsImage != null) commonsFilePage(row.value("image")) else row.value("article"),
                 description = null
             )
         }.distinctBy { it.id }.take(40)
@@ -351,22 +382,30 @@ class PeopleRepository {
             else -> "?work wdt:P161 wd:$wikidataId ; wdt:P161 ?collaborator ."
         }
         val query = """
-            SELECT ?collaborator ?collaboratorLabel ?collaboratorDescription ?imdb ?img (COUNT(DISTINCT ?work) AS ?sharedWorks) WHERE {
+            SELECT ?collaborator ?collaboratorLabel ?collaboratorDescription ?imdb ?img ?article (COUNT(DISTINCT ?work) AS ?sharedWorks) WHERE {
               $relation
               FILTER(?collaborator != wd:$wikidataId)
               OPTIONAL { ?collaborator wdt:P345 ?imdb }
               OPTIONAL { ?collaborator wdt:P18 ?img }
+              OPTIONAL { ?article schema:about ?collaborator ; schema:isPartOf <https://en.wikipedia.org/> . }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
-            GROUP BY ?collaborator ?collaboratorLabel ?collaboratorDescription ?imdb ?img
+            GROUP BY ?collaborator ?collaboratorLabel ?collaboratorDescription ?imdb ?img ?article
             ORDER BY DESC(?sharedWorks)
             LIMIT 12
         """.trimIndent()
-        return sparqlBindings(query)?.mapNotNull { row ->
-            row.toCredit(defaultRole = "cast")?.copy(
-                sharedWorks = row.value("sharedWorks")?.toIntOrNull()
-            )
-        }?.distinctBy { it.wikidataId }
+        val bindings = sparqlBindings(query) ?: return null
+        val imageUrls = resolveCommonsImages(bindings.mapNotNull { it.value("img") }, 420)
+        val wikipediaImages = resolveWikipediaThumbnails(bindings.mapNotNull { it.value("article") }, 420)
+        return bindings.mapNotNull { row ->
+            val commonsImage = resolveCommonsImage(row.value("img"), imageUrls)
+            val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
+            row.toCredit(
+                defaultRole = "cast",
+                imageUrl = commonsImage ?: wikipediaImage,
+                fallbackImageUrl = if (commonsImage != null) wikipediaImage else null
+            )?.copy(sharedWorks = row.value("sharedWorks")?.toIntOrNull())
+        }.distinctBy { it.wikidataId }
     }
 
     private fun fetchWikipediaSummary(title: String): JSONObject? {
@@ -392,7 +431,8 @@ class PeopleRepository {
     @Synchronized
     private fun getJson(url: String, accept: String = "application/json"): JSONObject {
         val isWikimediaRequest = url.contains("wikidata.org", ignoreCase = true) ||
-            url.contains("wikipedia.org", ignoreCase = true)
+            url.contains("wikipedia.org", ignoreCase = true) ||
+            url.contains("commons.wikimedia.org", ignoreCase = true)
         if (isWikimediaRequest) {
             val waitMillis = wikimediaCooldownUntilMillis - System.currentTimeMillis()
             if (waitMillis > 0) {
@@ -423,7 +463,11 @@ class PeopleRepository {
         }
     }
 
-    private fun JSONObject.toCredit(defaultRole: String? = null): PersonCredit? {
+    private fun JSONObject.toCredit(
+        defaultRole: String? = null,
+        imageUrl: String? = null,
+        fallbackImageUrl: String? = null
+    ): PersonCredit? {
         val qid = value("person")?.substringAfterLast('/')
             ?: value("collaborator")?.substringAfterLast('/')
             ?: return null
@@ -435,7 +479,8 @@ class PeopleRepository {
             imdbId = value("imdb")?.takeIf(IMDB_NAME_ID::matches),
             name = name,
             role = role,
-            imageUrl = commonsImage(value("img"), 320),
+            imageUrl = imageUrl,
+            fallbackImageUrl = fallbackImageUrl,
             description = value("personDescription") ?: value("collaboratorDescription")
         )
     }
@@ -460,20 +505,192 @@ class PeopleRepository {
         else -> 8
     }
 
-    private fun commonsImage(value: String?, width: Int): String? {
-        if (value.isNullOrBlank() || !value.contains("Special:FilePath", true)) return null
-        val https = value.replaceFirst("http://", "https://")
-        return "$https${if ('?' in https) "&" else "?"}width=$width"
+    /**
+     * Resolve Wikidata P18 file references to direct thumbnail URLs.
+     * Special:FilePath is a redirect endpoint and is not reliable for image loaders;
+     * MediaWiki's imageinfo API returns the canonical upload.wikimedia.org thumb URL.
+     */
+    private fun resolveCommonsImages(values: List<String>, width: Int): Map<String, String> {
+        val requestedFiles = values.mapNotNull { value ->
+            commonsFileTitle(value)?.let { title -> normalizeCommonsFileTitle(title) to title }
+        }.distinctBy { it.first }
+        if (requestedFiles.isEmpty()) return emptyMap()
+
+        val resolved = LinkedHashMap<String, String>()
+        val missing = requestedFiles.filter { (key, _) ->
+            val cached = commonsImageCache["${key}@$width"]
+                ?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }
+                ?.value
+            if (cached != null) resolved[key] = cached
+            cached == null
+        }
+        missing.chunked(50).forEach { chunk ->
+            val titles = chunk.joinToString("|") { (_, title) -> "File:$title" }
+            val apiUrl = HttpUrl.Builder()
+                .scheme("https")
+                .host("commons.wikimedia.org")
+                .addPathSegment("w")
+                .addPathSegment("api.php")
+                .addQueryParameter("action", "query")
+                .addQueryParameter("titles", titles)
+                .addQueryParameter("prop", "imageinfo")
+                .addQueryParameter("iiprop", "url")
+                .addQueryParameter("iiurlwidth", width.toString())
+                .addQueryParameter("redirects", "1")
+                .addQueryParameter("format", "json")
+                .build()
+
+            val query = runCatching {
+                getJson(apiUrl.toString()).optJSONObject("query")
+            }.getOrNull() ?: return@forEach
+            val pages = query.optJSONObject("pages") ?: return@forEach
+
+            val pageKeys = pages.keys()
+            while (pageKeys.hasNext()) {
+                val page = pages.optJSONObject(pageKeys.next()) ?: continue
+                val pageTitle = page.optString("title").removePrefix("File:")
+                val key = normalizeCommonsFileTitle(pageTitle)
+                val imageInfo = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+                val thumbnail = normalizeWikimediaImageUrl(imageInfo.optString("thumburl"))
+                    ?: normalizeWikimediaImageUrl(imageInfo.optString("url"))
+                    ?: continue
+                resolved[key] = thumbnail
+                commonsImageCache["${key}@$width"] = CacheEntry(thumbnail)
+            }
+
+            // The API may rename or redirect a Commons file title. Map the requested
+            // title to the final page title so the corresponding card can still resolve it.
+            val redirects = query.optJSONArray("redirects")
+            if (redirects != null) {
+                for (index in 0 until redirects.length()) {
+                    val redirect = redirects.optJSONObject(index) ?: continue
+                    val from = normalizeCommonsFileTitle(redirect.optString("from").removePrefix("File:"))
+                    val to = normalizeCommonsFileTitle(redirect.optString("to").removePrefix("File:"))
+                    val image = resolved[to] ?: continue
+                    resolved[from] = image
+                    commonsImageCache["${from}@$width"] = CacheEntry(image)
+                }
+            }
+        }
+        return resolved
     }
 
-    private fun commonsFilePage(value: String?): String? {
-        if (value.isNullOrBlank() || !value.contains("Special:FilePath", true)) return null
-        val fileName = value.substringAfter("Special:FilePath/", missingDelimiterValue = "")
-            .substringBefore('?')
+    /** Resolve English Wikipedia page thumbnails in batches for pages without a Commons P18 image. */
+    private fun resolveWikipediaThumbnails(articleUrls: List<String>, width: Int): Map<String, String> {
+        val requestedTitles = articleUrls.mapNotNull { url ->
+            wikipediaPageTitle(url)?.let { title -> normalizeWikipediaTitle(title) to title }
+        }.distinctBy { it.first }
+        if (requestedTitles.isEmpty()) return emptyMap()
+
+        val resolved = LinkedHashMap<String, String>()
+        val missing = requestedTitles.filter { (key, _) ->
+            val cached = wikipediaImageCache["${key}@$width"]
+                ?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }
+                ?.value
+            if (cached != null) resolved[key] = cached
+            cached == null
+        }
+
+        missing.chunked(50).forEach { chunk ->
+            val titles = chunk.joinToString("|") { it.second }
+            val apiUrl = HttpUrl.Builder()
+                .scheme("https")
+                .host("en.wikipedia.org")
+                .addPathSegment("w")
+                .addPathSegment("api.php")
+                .addQueryParameter("action", "query")
+                .addQueryParameter("titles", titles)
+                .addQueryParameter("prop", "pageimages")
+                .addQueryParameter("piprop", "thumbnail")
+                .addQueryParameter("pithumbsize", width.toString())
+                .addQueryParameter("redirects", "1")
+                .addQueryParameter("format", "json")
+                .build()
+
+            val query = runCatching {
+                getJson(apiUrl.toString()).optJSONObject("query")
+            }.getOrNull() ?: return@forEach
+            val pages = query.optJSONObject("pages") ?: return@forEach
+
+            val pageKeys = pages.keys()
+            while (pageKeys.hasNext()) {
+                val page = pages.optJSONObject(pageKeys.next()) ?: continue
+                val key = normalizeWikipediaTitle(page.optString("title"))
+                val thumbnail = normalizeWikimediaImageUrl(
+                    page.optJSONObject("thumbnail")?.optString("source")
+                ) ?: continue
+                resolved[key] = thumbnail
+                wikipediaImageCache["${key}@$width"] = CacheEntry(thumbnail)
+            }
+
+            // Wikipedia can normalize or redirect requested page titles. Preserve the
+            // original article title as an alias for the resolved canonical thumbnail.
+            val redirects = query.optJSONArray("redirects")
+            if (redirects != null) {
+                for (index in 0 until redirects.length()) {
+                    val redirect = redirects.optJSONObject(index) ?: continue
+                    val from = normalizeWikipediaTitle(redirect.optString("from"))
+                    val to = normalizeWikipediaTitle(redirect.optString("to"))
+                    val image = resolved[to] ?: continue
+                    resolved[from] = image
+                    wikipediaImageCache["${from}@$width"] = CacheEntry(image)
+                }
+            }
+        }
+        return resolved
+    }
+
+    private fun resolvedWikipediaThumbnail(value: String?, images: Map<String, String>): String? {
+        val title = wikipediaPageTitle(value) ?: return null
+        return images[normalizeWikipediaTitle(title)]
+    }
+
+    private fun wikipediaPageTitle(value: String?): String? {
+        if (value.isNullOrBlank() || !value.startsWith("https://en.wikipedia.org/wiki/")) return null
+        val rawTitle = value.substringAfter("/wiki/").substringBefore('#').substringBefore('?')
             .takeIf { it.isNotBlank() } ?: return null
-        val decodedName = runCatching { URLDecoder.decode(fileName, StandardCharsets.UTF_8.name()) }
-            .getOrDefault(fileName)
-        return "https://commons.wikimedia.org/wiki/File:${encodePathSegment(decodedName)}"
+        return runCatching {
+            URLDecoder.decode(rawTitle.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+        }.getOrDefault(rawTitle).replace('_', ' ')
+    }
+
+    private fun normalizeWikipediaTitle(value: String): String =
+        value.replace('_', ' ').trim().lowercase().replace(Regex("\\s+"), " ")
+
+    private fun resolveCommonsImage(value: String?, alreadyResolved: Map<String, String>? = null): String? {
+        val title = commonsFileTitle(value) ?: return null
+        val key = normalizeCommonsFileTitle(title)
+        return alreadyResolved?.get(key)
+            ?: commonsImageCache["${key}@480"]?.takeIf { !it.isExpired(IMAGE_CACHE_TTL) }?.value
+    }
+
+    /** Extracts a Commons file title from Special:FilePath, File: page, or File: literal. */
+    private fun commonsFileTitle(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        val raw = value.trim().substringBefore('#').substringBefore('?')
+        val marker = when {
+            raw.contains("Special:FilePath/", ignoreCase = true) -> "Special:FilePath/"
+            raw.contains("/wiki/File:", ignoreCase = true) -> "/wiki/File:"
+            raw.startsWith("File:", ignoreCase = true) -> "File:"
+            else -> return null
+        }
+        val start = raw.indexOf(marker, ignoreCase = true) + marker.length
+        val encodedName = raw.substring(start).substringBefore('/')
+            .takeIf { it.isNotBlank() } ?: return null
+        val decodedName = runCatching {
+            URLDecoder.decode(encodedName.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+        }.getOrDefault(encodedName)
+        val clean = decodedName.removePrefix("File:").replace('_', ' ').trim()
+        if (clean.isBlank() || clean.contains('|') || clean.contains('\n')) return null
+        return clean
+    }
+
+    private fun normalizeCommonsFileTitle(value: String): String =
+        value.removePrefix("File:").replace('_', ' ').trim().lowercase()
+
+    private fun commonsFilePage(value: String?): String? {
+        val fileName = commonsFileTitle(value) ?: return null
+        return "https://commons.wikimedia.org/wiki/File:${encodePathSegment(fileName.replace(' ', '_'))}"
     }
 
     private fun encodePathSegment(value: String): String =
@@ -500,9 +717,43 @@ class PeopleRepository {
         private const val USER_AGENT = "OWLY-Android/1.0 (Android movie and TV metadata client)"
         private const val TITLE_CACHE_TTL = 24L * 60L * 60L * 1000L
         private const val METADATA_CACHE_TTL = 7L * 24L * 60L * 60L * 1000L
+        private const val IMAGE_CACHE_TTL = 30L * 24L * 60L * 60L * 1000L
         private val WIKIDATA_ID = Regex("^Q[1-9][0-9]*$")
         private val IMDB_TITLE_ID = Regex("^tt[0-9]+$")
         private val IMDB_NAME_ID = Regex("^nm[0-9]+$")
+
+        internal fun normalizeWikimediaImageUrl(value: String?): String? {
+            if (value.isNullOrBlank()) return null
+            val clean = value.trim().substringBefore('#').substringBefore('?')
+            val canonical = when {
+                clean.startsWith("https://upload.wikimedia.org/", ignoreCase = true) -> clean
+                clean.startsWith("https://thumb.wikimedia.org/", ignoreCase = true) ->
+                    "https://upload.wikimedia.org/" + clean.substring("https://thumb.wikimedia.org/".length)
+                clean.startsWith("http://upload.wikimedia.org/", ignoreCase = true) ->
+                    "https://upload.wikimedia.org/" + clean.substring("http://upload.wikimedia.org/".length)
+                clean.startsWith("http://thumb.wikimedia.org/", ignoreCase = true) ->
+                    "https://upload.wikimedia.org/" + clean.substring("http://thumb.wikimedia.org/".length)
+                else -> return null
+            }
+            return canonical.takeIf { it.startsWith("https://upload.wikimedia.org/", ignoreCase = true) }
+        }
+
+        internal fun commonsFileTitleForTest(value: String): String? {
+            val raw = value.trim().substringBefore('#').substringBefore('?')
+            val marker = when {
+                raw.contains("Special:FilePath/", ignoreCase = true) -> "Special:FilePath/"
+                raw.contains("/wiki/File:", ignoreCase = true) -> "/wiki/File:"
+                raw.startsWith("File:", ignoreCase = true) -> "File:"
+                else -> return null
+            }
+            val start = raw.indexOf(marker, ignoreCase = true) + marker.length
+            val encodedName = raw.substring(start).substringBefore('/').takeIf { it.isNotBlank() } ?: return null
+            val decodedName = runCatching {
+                URLDecoder.decode(encodedName.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+            }.getOrDefault(encodedName)
+            val clean = decodedName.removePrefix("File:").replace('_', ' ').trim()
+            return clean.takeIf { it.isNotBlank() && !it.contains('|') && !it.contains('\n') }
+        }
 
         internal fun normalizeTitle(value: String): String {
             val withoutDiacritics = Normalizer.normalize(value, Normalizer.Form.NFD)

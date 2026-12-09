@@ -6,6 +6,7 @@ data class PersonCredit(
     val name: String,
     val role: String,
     val imageUrl: String? = null,
+    val fallbackImageUrl: String? = null,
     val description: String? = null,
     val sharedWorks: Int? = null
 )
@@ -22,6 +23,7 @@ data class PersonProfile(
     val name: String,
     val description: String? = null,
     val imageUrl: String? = null,
+    val fallbackImageUrl: String? = null,
     val imageSourceUrl: String? = null,
     val born: String? = null,
     val died: String? = null,
