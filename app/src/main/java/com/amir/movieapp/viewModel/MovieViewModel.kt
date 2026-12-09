@@ -247,7 +247,7 @@ class MovieViewModel : ViewModel() {
 
     fun loadTitleCredits(movie: Movie) {
         if (movie.id <= 0 || movie.title.isBlank() || movie.title == "Title unavailable") return
-        val requestKey = "${movie.type}_${movie.id}_${movie.title}_${movie.year}"
+        val requestKey = "${movie.type}_${movie.id}_${PeopleRepository.normalizeCatalogueTitle(movie.title)}_${movie.year}"
         if (peopleCreditsRequestKey == requestKey &&
             (state.isPeopleCreditsLoading || state.peopleCredits != null || state.peopleCreditsError != null)
         ) return
@@ -333,28 +333,28 @@ class MovieViewModel : ViewModel() {
     }
 
     suspend fun findCatalogueMovie(title: String, year: Int?, contentType: String): Movie? {
-        // Without a source year we cannot safely distinguish remakes with the same title.
-        // The caller will open the external IMDb/Wikidata record instead of guessing.
-        if (year == null || year <= 0) return null
+        // A missing year is acceptable only when an exact title + type resolves to one
+        // unique catalogue item. Multiple remakes remain ambiguous and are never guessed.
         val normalizedType = if (contentType.equals("series", true) || contentType.equals("serie", true)) "serie" else "movie"
-        val normalizedTitle = PeopleRepository.normalizeTitle(title)
+        val normalizedTitle = PeopleRepository.normalizeCatalogueTitle(title)
+        val searchTitle = PeopleRepository.cleanCatalogueTitle(title)
         val localItems = (state.movies + state.resolvedMovies + state.watchlistMovies + state.recommendationPool + state.searchResults.map { it.toMovie() })
             .distinctBy { "${it.type}_${it.id}" }
         val localMatches = localItems.filter { item ->
             val itemType = if (item.type.equals("serie", true) || item.type.equals("series", true)) "serie" else "movie"
             itemType == normalizedType &&
-                PeopleRepository.normalizeTitle(item.title) == normalizedTitle &&
+                PeopleRepository.normalizeCatalogueTitle(item.title) == normalizedTitle &&
                 PeopleRepository.isYearCompatible(year, item.year)
         }
         // If more than one catalogue item matches, do not guess which remake/version was meant.
         localMatches.singleOrNull()?.let { return it }
 
         return try {
-            val matches = searchRepository.search(title).posters
+            val matches = searchRepository.search(searchTitle).posters
             val posterMatches = matches.filter { poster ->
                 val posterType = if (poster.type.equals("serie", true) || poster.type.equals("series", true)) "serie" else "movie"
                 posterType == normalizedType &&
-                    PeopleRepository.normalizeTitle(poster.title) == normalizedTitle &&
+                    PeopleRepository.normalizeCatalogueTitle(poster.title) == normalizedTitle &&
                     PeopleRepository.isYearCompatible(year, poster.year)
             }
             posterMatches.singleOrNull()?.toMovie()?.also { resolved ->
@@ -382,7 +382,8 @@ class MovieViewModel : ViewModel() {
         val normalizedType = if (
             item.contentType.equals("serie", true) || item.contentType.equals("series", true) || item.contentType.equals("tv", true)
         ) "serie" else "movie"
-        val normalizedTitle = PeopleRepository.normalizeTitle(item.title)
+        val normalizedTitle = PeopleRepository.normalizeCatalogueTitle(item.title)
+        val searchTitle = PeopleRepository.cleanCatalogueTitle(item.title)
 
         val localMatches = (
             state.movies + state.resolvedMovies + state.watchlistMovies + state.recommendationPool +
@@ -390,7 +391,7 @@ class MovieViewModel : ViewModel() {
             ).distinctBy { "${it.type}_${it.id}" }.filter { movie ->
                 val movieType = if (movie.type.equals("serie", true) || movie.type.equals("series", true)) "serie" else "movie"
                 movieType == normalizedType &&
-                    PeopleRepository.normalizeTitle(movie.title) == normalizedTitle &&
+                    PeopleRepository.normalizeCatalogueTitle(movie.title) == normalizedTitle &&
                     PeopleRepository.isYearCompatible(item.year, movie.year)
             }
 
@@ -406,12 +407,12 @@ class MovieViewModel : ViewModel() {
         attemptedFilmographyPosterLookups += key
         filmographyPosterJobs[key] = viewModelScope.launch {
             try {
-                val matches = searchRepository.search(item.title).posters.filter { poster ->
+                val matches = searchRepository.search(searchTitle).posters.filter { poster ->
                     val posterType = if (
                         poster.type.equals("serie", true) || poster.type.equals("series", true) || poster.type.equals("tv", true)
                     ) "serie" else "movie"
                     posterType == normalizedType &&
-                        PeopleRepository.normalizeTitle(poster.title) == normalizedTitle &&
+                        PeopleRepository.normalizeCatalogueTitle(poster.title) == normalizedTitle &&
                         PeopleRepository.isYearCompatible(item.year, poster.year)
                 }
                 val poster = matches.singleOrNull()
@@ -429,7 +430,9 @@ class MovieViewModel : ViewModel() {
                 attemptedFilmographyPosterLookups.remove(key)
                 throw cancelled
             } catch (_: Exception) {
-                // Store an empty result to prevent repeated failing lookups on recomposition.
+                // Keep the external fallback poster visible and allow a later profile
+                // visit to retry after a temporary catalogue/network failure.
+                attemptedFilmographyPosterLookups.remove(key)
                 state = state.copy(filmographyPosterUrls = state.filmographyPosterUrls + (key to ""))
             } finally {
                 filmographyPosterJobs.remove(key)

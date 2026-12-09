@@ -40,6 +40,7 @@ data class FilmographyItem(
     val role: String,
     val contentType: String = "movie",
     val posterUrl: String? = null,
+    val posterFallbackUrl: String? = null,
     val posterSourceUrl: String? = null,
     val description: String? = null
 )

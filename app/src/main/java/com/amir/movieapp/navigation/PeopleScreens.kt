@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.request.CachePolicy
 import com.amir.movieapp.people.FilmographyItem
 import com.amir.movieapp.people.PersonCredit
 import com.amir.movieapp.people.PersonPageData
@@ -78,9 +79,11 @@ private fun rememberPeopleImageRequest(url: String?): ImageRequest? {
         url?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }?.let { imageUrl ->
             ImageRequest.Builder(context)
                 .data(imageUrl)
-                .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android) OWLY-Android/1.0")
-                .setHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-                .crossfade(160)
+                .setHeader("User-Agent", "OWLY-Android/1.0 (Android movie and TV metadata client)")
+                .setHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(180)
                 .build()
         }
     }
@@ -607,11 +610,20 @@ private fun FilmographySection(
                     movieViewModel.loadFilmographyPoster(item)
                 }
                 val cataloguePoster = movieViewModel.state.filmographyPosterUrls[item.id]
-                var useCataloguePoster by remember(cataloguePoster, item.posterUrl) {
-                    mutableStateOf(!cataloguePoster.isNullOrBlank())
+                // Prefer OWLY's real poster, then Commons, then the Wikipedia page image.
+                // Every candidate gets a chance to load before the placeholder is shown.
+                val posterCandidates = remember(cataloguePoster, item.posterUrl, item.posterFallbackUrl) {
+                    listOfNotNull(
+                        cataloguePoster?.takeIf { it.isNotBlank() },
+                        item.posterUrl?.takeIf { it.isNotBlank() },
+                        item.posterFallbackUrl?.takeIf { it.isNotBlank() }
+                    ).distinct()
                 }
-                val posterUrl = if (useCataloguePoster) cataloguePoster?.takeIf { it.isNotBlank() } ?: item.posterUrl else item.posterUrl
-                val showingCataloguePoster = useCataloguePoster && !cataloguePoster.isNullOrBlank() && posterUrl == cataloguePoster
+                var posterCandidateIndex by remember(cataloguePoster, item.posterUrl, item.posterFallbackUrl) {
+                    mutableStateOf(0)
+                }
+                val posterUrl = posterCandidates.getOrNull(posterCandidateIndex)
+                val showingCataloguePoster = !cataloguePoster.isNullOrBlank() && posterUrl == cataloguePoster
                 val posterImageRequest = rememberPeopleImageRequest(posterUrl)
                 var imageFailed by remember(posterUrl) { mutableStateOf(false) }
                 Column(
@@ -630,8 +642,8 @@ private fun FilmographySection(
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
                                 onError = {
-                                    if (showingCataloguePoster && !item.posterUrl.isNullOrBlank() && item.posterUrl != posterUrl) {
-                                        useCataloguePoster = false
+                                    if (posterCandidateIndex < posterCandidates.lastIndex) {
+                                        posterCandidateIndex += 1
                                     } else {
                                         imageFailed = true
                                     }

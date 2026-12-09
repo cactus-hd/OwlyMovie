@@ -39,11 +39,16 @@ class PeopleRepository {
     private val commonsImageCache = ConcurrentHashMap<String, CacheEntry<String>>()
     private val wikipediaImageCache = ConcurrentHashMap<String, CacheEntry<String>>()
 
-    @Volatile
-    private var wikimediaCooldownUntilMillis: Long = 0L
+    // Rate limits are host-specific. A 429 from WDQS must not suppress the
+    // independent Wikipedia/Commons image fallback requests.
+    private val hostCooldownUntilMillis = ConcurrentHashMap<String, Long>()
 
     suspend fun getTitleCredits(title: String, year: Int, contentType: String): TitleCredits? {
-        val cleanTitle = title.trim()
+        // Catalogue titles can contain Persian release labels such as
+        // "(نسخه پرده ای)", "(دوبله فارسی)" or technical quality suffixes.
+        // Those are not part of the original title and must never be sent to
+        // Wikidata's exact-title matcher.
+        val cleanTitle = cleanCatalogueTitle(title)
         if (cleanTitle.isBlank()) return null
         val normalizedType = normalizeContentType(contentType)
         val titleKey = "${normalizedType}_${normalizeTitle(cleanTitle)}_$year"
@@ -112,7 +117,19 @@ class PeopleRepository {
         year: Int,
         contentType: String
     ): WikidataTitleCandidate? {
-        val searchMatches = searchWikidataTitles(title)
+        // Prefer the indexed Wikidata search API, but do not rely on its search index
+        // alone: newly published titles can be missing from the index temporarily.
+        // An exact English label/alias lookup provides an independent fallback.
+        val indexedMatches = runCatching { searchWikidataTitles(title) }
+            .getOrDefault(emptyList())
+        // Newly published titles may not be present in the wbsearchentities index.
+        // Only then query exact English labels/aliases through SPARQL; this avoids an
+        // unnecessary extra WDQS request for normal catalogue entries.
+        val searchMatches = if (indexedMatches.isNotEmpty()) {
+            indexedMatches
+        } else {
+            runCatching { searchExactWikidataTitles(title) }.getOrDefault(emptyList())
+        }
         if (searchMatches.isEmpty()) return null
 
         val values = searchMatches.joinToString(" ") { "wd:${it.wikidataId}" }
@@ -124,8 +141,15 @@ class PeopleRepository {
               OPTIONAL { ?item wdt:P580 ?startDate }
               OPTIONAL { ?item wdt:P571 ?inception }
               BIND(
-                IF(EXISTS { ?item wdt:P31/wdt:P279* wd:Q5398426 }, "series",
-                  IF(EXISTS { ?item wdt:P31/wdt:P279* wd:Q11424 }, "movie", "other")
+                IF(
+                  EXISTS { ?item wdt:P31/wdt:P279* wd:Q5398426 },
+                  "series",
+                  IF(
+                    EXISTS { ?item wdt:P31/wdt:P279* wd:Q11424 } ||
+                    EXISTS { ?item wdt:P31/wdt:P279* wd:Q18011172 },
+                    "movie",
+                    "other"
+                  )
                 ) AS ?contentType
               )
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
@@ -148,9 +172,9 @@ class PeopleRepository {
                 ?: return@mapNotNull null
             val releaseYears = itemRows.flatMap { row ->
                 listOfNotNull(
-                    row.value("releaseDate")?.take(4)?.toIntOrNull(),
-                    row.value("startDate")?.take(4)?.toIntOrNull(),
-                    row.value("inception")?.take(4)?.toIntOrNull()
+                    parseWikidataYear(row.value("releaseDate")),
+                    parseWikidataYear(row.value("startDate")),
+                    parseWikidataYear(row.value("inception"))
                 )
             }.distinct()
             val matchedYear = if (year > 0) {
@@ -180,6 +204,25 @@ class PeopleRepository {
         return candidates.firstOrNull()
     }
 
+    private fun searchExactWikidataTitles(title: String): List<WikidataSearchMatch> {
+        val literal = sparqlStringLiteral(cleanCatalogueTitle(title))
+        val query = """
+            SELECT DISTINCT ?item WHERE {
+              { ?item rdfs:label ?label }
+              UNION
+              { ?item skos:altLabel ?label }
+              FILTER(LANG(?label) = "en" && LCASE(STR(?label)) = LCASE($literal))
+            }
+            LIMIT 30
+        """.trimIndent()
+        return sparqlBindings(query).orEmpty().mapIndexedNotNull { index, row ->
+            val qid = row.value("item")?.substringAfterLast('/')
+                ?.takeIf(WIKIDATA_ID::matches)
+                ?: return@mapIndexedNotNull null
+            WikidataSearchMatch(qid, index - 1)
+        }.distinctBy { it.wikidataId }
+    }
+
     private fun searchWikidataTitles(title: String): List<WikidataSearchMatch> {
         val url = HttpUrl.Builder()
             .scheme("https")
@@ -199,7 +242,7 @@ class PeopleRepository {
         val matches = getJson(url.toString())
             .optJSONArray("search")
             ?: return emptyList()
-        val desired = normalizeTitle(title)
+        val desired = normalizeTitle(cleanCatalogueTitle(title))
         return (0 until matches.length()).mapNotNull { index ->
             val item = matches.optJSONObject(index) ?: return@mapNotNull null
             val qid = item.optString("id").takeIf(WIKIDATA_ID::matches)
@@ -207,7 +250,9 @@ class PeopleRepository {
             val label = item.optString("label").takeIf(String::isNotBlank)
                 ?: return@mapNotNull null
             val matchedText = item.optJSONObject("match")?.optString("text").orEmpty()
-            if (normalizeTitle(label) != desired && normalizeTitle(matchedText) != desired) {
+            if (normalizeTitle(cleanCatalogueTitle(label)) != desired &&
+                normalizeTitle(cleanCatalogueTitle(matchedText)) != desired
+            ) {
                 return@mapNotNull null
             }
             WikidataSearchMatch(qid, index)
@@ -327,7 +372,8 @@ class PeopleRepository {
               UNION { ?work wdt:P2515 wd:$wikidataId . BIND("Costume designer" AS ?role) }
               FILTER(
                 EXISTS { ?work wdt:P31/wdt:P279* wd:Q5398426 } ||
-                EXISTS { ?work wdt:P31/wdt:P279* wd:Q11424 }
+                EXISTS { ?work wdt:P31/wdt:P279* wd:Q11424 } ||
+                EXISTS { ?work wdt:P31/wdt:P279* wd:Q18011172 }
               )
               OPTIONAL { ?work wdt:P577 ?releaseDate }
               OPTIONAL { ?work wdt:P580 ?startDate }
@@ -337,8 +383,11 @@ class PeopleRepository {
               OPTIONAL { ?article schema:about ?work ; schema:isPartOf <https://en.wikipedia.org/> . }
               BIND(COALESCE(?releaseDate, ?startDate, ?inception) AS ?workDate)
               BIND(
-                IF(EXISTS { ?work wdt:P31/wdt:P279* wd:Q5398426 }, "series", "movie")
-                AS ?contentType
+                IF(
+                  EXISTS { ?work wdt:P31/wdt:P279* wd:Q5398426 },
+                  "series",
+                  "movie"
+                ) AS ?contentType
               )
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
             }
@@ -352,17 +401,17 @@ class PeopleRepository {
             val name = row.value("workLabel")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val workImdbId = row.value("imdb")?.takeIf(IMDB_TITLE_ID::matches)
             val id = workImdbId ?: row.value("work")?.substringAfterLast('/') ?: return@mapNotNull null
-            val year = row.value("workDate")?.take(4)?.toIntOrNull()
+            val year = parseWikidataYear(row.value("workDate"))
             val commonsImage = resolveCommonsImage(row.value("image"), imageUrls)
             val wikipediaImage = resolvedWikipediaThumbnail(row.value("article"), wikipediaImages)
-            val image = commonsImage ?: wikipediaImage
             FilmographyItem(
                 id = id,
                 title = name,
                 year = year,
                 role = row.value("role") ?: "Contributor",
                 contentType = row.value("contentType") ?: "movie",
-                posterUrl = image,
+                posterUrl = commonsImage ?: wikipediaImage,
+                posterFallbackUrl = wikipediaImage.takeIf { commonsImage != null && it != commonsImage },
                 posterSourceUrl = if (commonsImage != null) commonsFilePage(row.value("image")) else row.value("article"),
                 description = null
             )
@@ -415,6 +464,13 @@ class PeopleRepository {
         }.getOrNull()
     }
 
+    private fun sparqlStringLiteral(value: String): String =
+        "\"" + value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r") + "\""
+
     private fun sparqlBindings(query: String): List<JSONObject>? {
         val url = HttpUrl.Builder()
             .scheme("https")
@@ -433,12 +489,6 @@ class PeopleRepository {
         val isWikimediaRequest = url.contains("wikidata.org", ignoreCase = true) ||
             url.contains("wikipedia.org", ignoreCase = true) ||
             url.contains("commons.wikimedia.org", ignoreCase = true)
-        if (isWikimediaRequest) {
-            val waitMillis = wikimediaCooldownUntilMillis - System.currentTimeMillis()
-            if (waitMillis > 0) {
-                throw IllegalStateException("Wikimedia metadata service is temporarily rate-limited. Try again shortly.")
-            }
-        }
 
         val request = Request.Builder()
             .url(url)
@@ -446,6 +496,14 @@ class PeopleRepository {
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
+        val requestHost = request.url.host.lowercase()
+        if (isWikimediaRequest) {
+            val waitMillis = (hostCooldownUntilMillis[requestHost] ?: 0L) - System.currentTimeMillis()
+            if (waitMillis > 0) {
+                throw IllegalStateException("Metadata source $requestHost is temporarily rate-limited. Try again shortly.")
+            }
+        }
+
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 if (isWikimediaRequest && response.code == 429) {
@@ -453,7 +511,7 @@ class PeopleRepository {
                         ?.toLongOrNull()
                         ?.coerceIn(30L, 300L)
                         ?: 60L
-                    wikimediaCooldownUntilMillis = System.currentTimeMillis() + retryAfterSeconds * 1_000L
+                    hostCooldownUntilMillis[requestHost] = System.currentTimeMillis() + retryAfterSeconds * 1_000L
                 }
                 throw IllegalStateException("Metadata source returned ${response.code}")
             }
@@ -755,11 +813,58 @@ class PeopleRepository {
             return clean.takeIf { it.isNotBlank() && !it.contains('|') && !it.contains('\n') }
         }
 
+        internal fun cleanCatalogueTitle(value: String): String {
+            var result = value.trim()
+                .replace('\u200c', ' ')
+                .replace(Regex("\\s+"), " ")
+            if (result.isBlank()) return value.trim()
+
+            // Strip recognized trailing release/translation/quality labels without
+            // deleting meaningful translated titles or year parentheses.
+            val trailingBracket = Regex("\\s*[\\(\\[\\{（【]([^()\\[\\]{}（）【】]{1,100})[)\\]\\}）】]\\s*$")
+            val releaseTerms = listOf(
+                "نسخه", "پرده", "دوبله", "زیرنویس", "سانسور", "بدون سانسور", "کیفیت",
+                "bluray", "blu-ray", "brrip", "webrip", "web-dl", "web dl", "hdtv",
+                "hdrip", "dvdrip", "hdtc", "hdcam", "hcam", "camrip", "720p", "1080p",
+                "2160p", "4k", "x264", "x265", "hevc", "aac", "proper", "extended",
+                "unrated", "directors cut", "subbed", "dubbed", "hardcoded"
+            )
+            var bracketPasses = 0
+            while (bracketPasses < 3) {
+                val match = trailingBracket.find(result) ?: break
+                val bracketText = match.groupValues[1].trim()
+                val isReleaseLabel = releaseTerms.any { term -> bracketText.contains(term, ignoreCase = true) }
+                if (!isReleaseLabel) break
+                result = result.substring(0, match.range.first).trim()
+                bracketPasses++
+            }
+
+            // Also support catalogue labels written without brackets, e.g.
+            // "Movie Name - دوبله فارسی" or "Movie Name | 1080p WEB-DL".
+            val unbracketedSuffix = Regex(
+                "(?i)\\s+(?:[-|–—]\\s*)?(?:نسخه|پرده(?:\\s*ای)?|دوبله(?:\\s*فارسی)?|زیرنویس(?:\\s*چسبیده)?|سانسور(?:\\s*شده)?|720p|1080p|2160p|4k|web[- ]?dl|webrip|bluray|brrip|hdtv|x26[45]|hevc).*$"
+            )
+            result = result.replace(unbracketedSuffix, "").trim()
+            return result.ifBlank { value.trim() }
+        }
+
+        internal fun normalizeCatalogueTitle(value: String): String = normalizeTitle(cleanCatalogueTitle(value))
+
+
         internal fun normalizeTitle(value: String): String {
             val withoutDiacritics = Normalizer.normalize(value, Normalizer.Form.NFD)
                 .replace(Regex("\\p{Mn}+"), "")
             return withoutDiacritics.lowercase()
                 .replace(Regex("[^\\p{L}\\p{N}]+"), "")
+        }
+
+        internal fun parseWikidataYear(value: String?): Int? {
+            if (value.isNullOrBlank()) return null
+            // WDQS serializes xsd:dateTime values with a leading plus for CE years,
+            // e.g. +2026-12-04T00:00:00Z. Taking the first four characters would
+            // produce "+202" and silently reject otherwise valid title matches.
+            val yearToken = Regex("^[+-]?\\d{4}").find(value.trim())?.value ?: return null
+            return yearToken.removePrefix("+").toIntOrNull()
         }
 
         internal fun isYearCompatible(requestedYear: Int?, candidateYear: Int): Boolean =
