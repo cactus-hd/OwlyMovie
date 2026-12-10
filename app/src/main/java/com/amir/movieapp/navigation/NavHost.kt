@@ -68,7 +68,7 @@ fun navigation(
     val destinations = listOf(
         MainDestination("Home screen", "Home", R.drawable.ic_nav_home_normal, R.drawable.ic_nav_home_selected),
         MainDestination("Search screen", "Search", R.drawable.ic_nav_search_normal, R.drawable.ic_nav_search_selected),
-        MainDestination("Watchlist screen", "Watchlist", R.drawable.ic_nav_watchlist_normal, R.drawable.ic_nav_watchlist_selected),
+        MainDestination("Watchlist screen", "Library", R.drawable.ic_nav_watchlist_normal, R.drawable.ic_nav_watchlist_selected),
         MainDestination("Downloads screen", "Downloads", R.drawable.ic_nav_downloads_normal, R.drawable.ic_nav_downloads_selected)
     )
     val showBottomBar = destinations.any { it.route == currentRoute }
@@ -130,6 +130,15 @@ fun navigation(
                 DownloadsScreen(navController = navController)
             }
             composable(
+                route = "Collection screen/{collectionId}",
+                arguments = listOf(navArgument("collectionId") { type = NavType.StringType })
+            ) { entry ->
+                CollectionDetailScreen(
+                    navController = navController,
+                    collectionId = entry.arguments?.getString("collectionId").orEmpty()
+                )
+            }
+            composable(
                 route = "Details screen/{type}/{id}?title={title}&poster={poster}",
                 arguments = listOf(
                     navArgument("type") { type = NavType.StringType; defaultValue = "movie" },
@@ -148,20 +157,6 @@ fun navigation(
                     movieViewModel = movieViewModel,
                     fallbackTitle = entry.arguments?.getString("title").orEmpty(),
                     fallbackPoster = entry.arguments?.getString("poster").orEmpty()
-                )
-            }
-            composable(
-                route = "Person screen/{personId}/{role}",
-                arguments = listOf(
-                    navArgument("personId") { type = NavType.StringType },
-                    navArgument("role") { type = NavType.StringType; defaultValue = "cast" }
-                )
-            ) { entry ->
-                PersonScreen(
-                    navController = navController,
-                    personId = entry.arguments?.getString("personId").orEmpty(),
-                    role = entry.arguments?.getString("role") ?: "cast",
-                    movieViewModel = movieViewModel
                 )
             }
             composable("Player screen") {

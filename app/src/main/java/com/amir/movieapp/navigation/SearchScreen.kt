@@ -139,7 +139,7 @@ fun SearchScreen(navController: NavController, movieViewModel: MovieViewModel) {
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge,
                 visualTransformation = PersianScriptVisualTransformation,
-                placeholder = { Text("Search titles, people, genres...", color = OwlyMuted) },
+                placeholder = { Text("Search movies and TV series...", color = OwlyMuted) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = OwlyMuted) },
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {

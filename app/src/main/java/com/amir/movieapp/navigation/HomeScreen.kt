@@ -93,7 +93,6 @@ import com.amir.movieapp.ui.theme.OwlySurface
 import com.amir.movieapp.ui.theme.OwlySurfaceSoft
 import com.amir.movieapp.viewModel.MovieViewModel
 import com.amir.movieapp.utils.RecommendationEngine
-import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -125,16 +124,6 @@ fun homescreen(
             .take(5)
     }
     val pagerState = rememberPagerState(pageCount = { featuredPicks.size.coerceAtLeast(1) })
-
-    LaunchedEffect(featuredPicks.size) {
-        if (featuredPicks.size > 1) {
-            while (true) {
-                delay(3_000)
-                val nextPage = (pagerState.currentPage + 1) % featuredPicks.size
-                pagerState.animateScrollToPage(nextPage)
-            }
-        }
-    }
 
     val recommendationCandidates = remember(
         state.recommendationPool,

@@ -570,7 +570,7 @@ fun PlayerScreen(
     // Player.Listener. That prevents a fast manual track tap from racing a stale AUTO callback.
     LaunchedEffect(subtitleTrackOptions, importedSubtitle, subtitleMode) {
         // `importedSubtitle` is backed by Compose's delegated state, so capture a stable local
-        // value before reading its properties; Kotlin cannot smart-cast the delegated property.
+        // value before reading its properties; Kotlin cannot smart-promote a delegated property.
         val activeImportedSubtitle = importedSubtitle ?: return@LaunchedEffect
         if (subtitleMode != SubtitleMode.AUTO) return@LaunchedEffect
         val externalOption = subtitleTrackOptions.firstOrNull { it.formatId == EXTERNAL_SUBTITLE_TRACK_ID }

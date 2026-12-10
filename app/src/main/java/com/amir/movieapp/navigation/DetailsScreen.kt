@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -37,6 +40,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -91,6 +96,8 @@ import com.amir.movieapp.utils.EpisodeProgress
 import com.amir.movieapp.utils.EpisodeReminderManager
 import com.amir.movieapp.utils.EpisodeTrackerManager
 import com.amir.movieapp.utils.EpisodeTrackerRules
+import com.amir.movieapp.utils.CustomCollectionManager
+import com.amir.movieapp.utils.CustomCollection
 import com.amir.movieapp.utils.EpisodeTrackingLaunch
 import com.amir.movieapp.ui.theme.OwlyAccent
 import com.amir.movieapp.ui.theme.OwlyAccentSoft
@@ -216,7 +223,7 @@ fun DetailsScreen(
         currentMovie.genres.take(2).joinToString(" · ") { it.title }.ifBlank { if (isSeries) "TV Series" else "Feature Film" }
     }
 
-    var selectedTab by rememberSaveable(id, type) { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable(id, type, "detail-tabs-v2") { mutableIntStateOf(0) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var pendingSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var pendingTitle by remember { mutableStateOf("") }
@@ -226,8 +233,17 @@ fun DetailsScreen(
     var downloadPendingTitle by remember { mutableStateOf("") }
     var downloadPendingPoster by remember { mutableStateOf("") }
     var pendingDownloadPermission by remember { mutableStateOf<PendingDownloadSelection?>(null) }
+    var showCollectionDialog by remember { mutableStateOf(false) }
+    var showCreateCollectionDialog by remember { mutableStateOf(false) }
+    var collectionName by remember { mutableStateOf("") }
+    var collectionNameError by remember { mutableStateOf<String?>(null) }
+    var collections by remember(id, type) { mutableStateOf(emptyList<CustomCollection>()) }
     var episodeRemindersEnabled by rememberSaveable(id, type) {
         mutableStateOf(EpisodeReminderManager.isFollowing(context, id))
+    }
+
+    fun refreshCollections() {
+        collections = CustomCollectionManager.getCollections(context)
     }
 
     val startDownloadNow: (PendingDownloadSelection) -> Unit = { selection ->
@@ -319,17 +335,13 @@ fun DetailsScreen(
         episodeRemindersEnabled = EpisodeReminderManager.isFollowing(context, id)
         movieViewModel.loadWatchlist(context)
         movieViewModel.loadMovieDetails(id, isSeries)
+        refreshCollections()
     }
 
     LaunchedEffect(id, isSeries, state.seasons) {
         if (isSeries && state.seasons.isNotEmpty()) {
             movieViewModel.refreshEpisodeProgress(context, id)
         }
-    }
-
-    // Fetch third-party credits only when the user opens the Cast & Crew tab.
-    LaunchedEffect(id, type, currentMovie.title, currentMovie.year, selectedTab) {
-        if (selectedTab == 1) movieViewModel.loadTitleCredits(currentMovie)
     }
 
     fun playSources(
@@ -393,6 +405,7 @@ fun DetailsScreen(
                         playEnabled = primarySources.isNotEmpty(),
                         onBack = { navController.popBackStack() },
                         onWatchlist = { movieViewModel.toggleWatchlist(context, currentMovie) },
+                        onCollections = { refreshCollections(); showCollectionDialog = true },
                         onPlay = { playSources(primaryPlayTitle, primarySources, primaryEpisodeTracking) },
                         onDownload = {
                             downloadSources(primaryPlayTitle, primarySources, currentMovie.cover.ifBlank { currentMovie.image })
@@ -402,8 +415,8 @@ fun DetailsScreen(
             }
 
             item(key = "detail_tabs") {
-                val tabTitles = listOf(if (isSeries) "Episodes" else "Watch", "Cast & Crew", "Suggested", "About")
-                // Four fixed-width tabs keep every label on a single line on compact
+                val tabTitles = if (isSeries) listOf("Episodes", "Suggested", "About") else listOf("Watch", "Suggested", "About")
+                // Three fixed-width tabs keep every label on a single line on compact
                 // phones. A scrollable Material tab can still allocate too little width
                 // to a long label and wrap it, which breaks this detail layout.
                 Column(
@@ -512,21 +525,7 @@ fun DetailsScreen(
                         }
                     }
                 }
-                1 -> item(key = "cast_crew_content") {
-                    val creditsKey = "${currentMovie.type}_${currentMovie.id}_${com.amir.movieapp.people.PeopleRepository.normalizeCatalogueTitle(currentMovie.title)}_${currentMovie.year}"
-                    val creditsBelongToThisTitle = state.peopleCreditsKey == creditsKey
-                    CastCrewSection(
-                        credits = state.peopleCredits.takeIf { creditsBelongToThisTitle },
-                        isLoading = (!creditsBelongToThisTitle && currentMovie.title != "Title unavailable") ||
-                            (creditsBelongToThisTitle && state.isPeopleCreditsLoading),
-                        error = state.peopleCreditsError.takeIf { creditsBelongToThisTitle },
-                        onRetry = { movieViewModel.retryTitleCredits(currentMovie) },
-                        onPersonClick = { person ->
-                            navController.navigate("Person screen/${person.wikidataId}/${person.role.replace(' ', '_')}")
-                        }
-                    )
-                }
-                2 -> {
+                1 -> {
                     if (suggestedMovies.isEmpty()) {
                         item(key = "suggested_empty") {
                             DetailEmptyState("No suggestions yet", "More titles will appear here as the catalogue loads.")
@@ -631,6 +630,106 @@ fun DetailsScreen(
             containerColor = OwlySurface
         )
     }
+
+    if (showCollectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showCollectionDialog = false },
+            title = { Text("Add to collections", color = OwlyInk, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text("Choose the lists this title belongs in.", color = OwlyMuted, style = MaterialTheme.typography.bodySmall)
+                    if (collections.isEmpty()) {
+                        Text("You haven't created a collection yet.", color = OwlyMuted, style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        collections.forEach { collection ->
+                            val containsMovie = collection.movies.any { it.id == currentMovie.id && it.type == currentMovie.type }
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    val nowAdded = CustomCollectionManager.toggleMovie(context, collection.id, currentMovie)
+                                    refreshCollections()
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        if (nowAdded) "Added to ${collection.name}" else "Removed from ${collection.name}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                shape = RoundedCornerShape(13.dp),
+                                color = if (containsMovie) OwlyAccentSoft else OwlySurfaceSoft
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(collection.name, color = OwlyInk, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${collection.movies.size} titles", color = OwlyMuted, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Icon(
+                                        if (containsMovie) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+                                        contentDescription = if (containsMovie) "In collection" else "Add to collection",
+                                        tint = if (containsMovie) OwlyAccent else OwlyMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = {
+                        showCollectionDialog = false
+                        collectionName = ""
+                        collectionNameError = null
+                        showCreateCollectionDialog = true
+                    }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = OwlyAccent, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Create new collection", color = OwlyAccent)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showCollectionDialog = false }) { Text("Done", color = OwlyMuted) } },
+            containerColor = OwlySurface
+        )
+    }
+
+    if (showCreateCollectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateCollectionDialog = false },
+            title = { Text("New collection", color = OwlyInk, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("Give this list a name.", color = OwlyMuted, style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = collectionName,
+                        onValueChange = { collectionName = it.take(36); collectionNameError = null },
+                        singleLine = true,
+                        placeholder = { Text("e.g. Weekend movies", color = OwlyMuted) },
+                        isError = collectionNameError != null,
+                        supportingText = { collectionNameError?.let { Text(it, color = MaterialTheme.colorScheme.error) } }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val created = CustomCollectionManager.createCollection(context, collectionName)
+                    if (created == null) {
+                        collectionNameError = "Enter a unique collection name."
+                    } else {
+                        CustomCollectionManager.toggleMovie(context, created.id, currentMovie)
+                        refreshCollections()
+                        showCreateCollectionDialog = false
+                        android.widget.Toast.makeText(context, "Added to ${created.name}", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }, colors = ButtonDefaults.buttonColors(containerColor = OwlyAccent, contentColor = Color.White)) {
+                    Text("Create and add", color = Color.White)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showCreateCollectionDialog = false }) { Text("Cancel", color = OwlyMuted) } },
+            containerColor = OwlySurface
+        )
+    }
 }
 
 @Composable
@@ -641,6 +740,7 @@ private fun DetailHero(
     playEnabled: Boolean,
     onBack: () -> Unit,
     onWatchlist: () -> Unit,
+    onCollections: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -670,16 +770,22 @@ private fun DetailHero(
                 icon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White) },
                 onClick = onBack
             )
-            HeroIconButton(
-                icon = {
-                    Icon(
-                        if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        contentDescription = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
-                        tint = if (isInWatchlist) OwlyAccent else Color.White
-                    )
-                },
-                onClick = onWatchlist
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                HeroIconButton(
+                    icon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = "Add to collection", tint = Color.White) },
+                    onClick = onCollections
+                )
+                HeroIconButton(
+                    icon = {
+                        Icon(
+                            if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                            tint = if (isInWatchlist) OwlyAccent else Color.White
+                        )
+                    },
+                    onClick = onWatchlist
+                )
+            }
         }
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
