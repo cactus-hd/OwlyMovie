@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Owly Movie</string>
+    <!-- Replace with the numeric Meta App ID registered for this Android application to enable direct Instagram Story sharing. -->
+    <string name="facebook_app_id"></string>
 </resources>

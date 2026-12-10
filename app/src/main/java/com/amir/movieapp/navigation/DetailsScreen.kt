@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -234,6 +235,7 @@ fun DetailsScreen(
     var downloadPendingPoster by remember { mutableStateOf("") }
     var pendingDownloadPermission by remember { mutableStateOf<PendingDownloadSelection?>(null) }
     var showCollectionDialog by remember { mutableStateOf(false) }
+    var showShareCardDialog by remember { mutableStateOf(false) }
     var showCreateCollectionDialog by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
     var collectionNameError by remember { mutableStateOf<String?>(null) }
@@ -406,6 +408,7 @@ fun DetailsScreen(
                         onBack = { navController.popBackStack() },
                         onWatchlist = { movieViewModel.toggleWatchlist(context, currentMovie) },
                         onCollections = { refreshCollections(); showCollectionDialog = true },
+                        onShare = { showShareCardDialog = true },
                         onPlay = { playSources(primaryPlayTitle, primarySources, primaryEpisodeTracking) },
                         onDownload = {
                             downloadSources(primaryPlayTitle, primarySources, currentMovie.cover.ifBlank { currentMovie.image })
@@ -550,6 +553,10 @@ fun DetailsScreen(
                 }
             }
         }
+    }
+
+    if (showShareCardDialog) {
+        ShareCardDialog(movie = currentMovie, onDismiss = { showShareCardDialog = false })
     }
 
     if (showQualityDialog) {
@@ -741,6 +748,7 @@ private fun DetailHero(
     onBack: () -> Unit,
     onWatchlist: () -> Unit,
     onCollections: () -> Unit,
+    onShare: () -> Unit,
     onPlay: () -> Unit,
     onDownload: () -> Unit
 ) {
@@ -774,6 +782,10 @@ private fun DetailHero(
                 HeroIconButton(
                     icon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = "Add to collection", tint = Color.White) },
                     onClick = onCollections
+                )
+                HeroIconButton(
+                    icon = { Icon(Icons.Rounded.Share, contentDescription = "Create share card", tint = Color.White) },
+                    onClick = onShare
                 )
                 HeroIconButton(
                     icon = {
