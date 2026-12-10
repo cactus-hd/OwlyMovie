@@ -130,7 +130,6 @@ Download support is subject to the stream format and access requirements:
 
 Owly Movie builds on and adapts parts of the open-source [CCloud](https://github.com/code3-dev/CCloud) project. Thanks to its authors and contributors for the streaming foundation.
 
-The interface uses Google's **Material Icons Extended** library with the rounded icon style. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for third-party license details.
 
 ---
 
