@@ -315,17 +315,31 @@ object ShareCardRenderer {
         val height = bounds.height()
         val centerX = bounds.centerX()
 
-        val posterHeightLimit = when (format) {
-            ShareCardFormat.SQUARE -> height * 0.46f
-            ShareCardFormat.STORY -> height * 0.39f
-            else -> height * 0.46f
+        // The footer is a dedicated, reserved lane. Content above it is laid out against
+        // fixed row anchors, so a long title or synopsis can never push facts underneath it.
+        val footerIconSize = min(width * 0.045f, height * 0.065f)
+        val footerTop = bounds.bottom - footerIconSize - height * 0.035f
+
+        val posterHeightFraction = when (format) {
+            ShareCardFormat.SQUARE -> 0.34f
+            ShareCardFormat.STORY -> 0.38f
+            ShareCardFormat.PORTRAIT -> 0.45f
+            ShareCardFormat.LANDSCAPE -> 0.34f
         }
-        val posterHeight = min(width * 0.415f * POSTER_ASPECT_HEIGHT_OVER_WIDTH, posterHeightLimit)
+        val posterWidthFraction = when (format) {
+            ShareCardFormat.SQUARE -> 0.37f
+            else -> 0.415f
+        }
+        val posterHeight = min(
+            width * posterWidthFraction * POSTER_ASPECT_HEIGHT_OVER_WIDTH,
+            height * posterHeightFraction
+        )
         val posterWidth = posterHeight / POSTER_ASPECT_HEIGHT_OVER_WIDTH
         val posterTopFraction = when (format) {
-            ShareCardFormat.SQUARE -> 0.055f
-            ShareCardFormat.STORY -> 0.075f
-            else -> 0.078f
+            ShareCardFormat.SQUARE -> 0.045f
+            ShareCardFormat.STORY -> 0.045f
+            ShareCardFormat.PORTRAIT -> 0.052f
+            ShareCardFormat.LANDSCAPE -> 0.045f
         }
         val posterTop = bounds.top + height * posterTopFraction
         val posterBounds = RectF(
@@ -336,62 +350,63 @@ object ShareCardRenderer {
         )
         drawPoster(canvas, poster, posterBounds)
 
-        val titleTop = posterBounds.bottom + height * 0.048f
+        val isSquare = format == ShareCardFormat.SQUARE
+        val titleTop = posterBounds.bottom + height * if (isSquare) 0.035f else 0.04f
         val titleBottom = drawTitle(
             canvas = canvas,
             text = movie.title,
             centerX = centerX,
             top = titleTop,
-            maxWidth = width * 0.84f,
-            baseSize = width * 0.057f,
-            minSize = width * 0.043f,
+            maxWidth = width * 0.86f,
+            baseSize = width * if (isSquare) 0.050f else 0.055f,
+            minSize = width * 0.037f,
             maxLines = 2,
             typeface = typeface
         )
 
-        val synopsisTop = titleBottom + height * 0.022f
+        val synopsisTop = titleBottom + height * 0.018f
         val synopsisBottom = drawSynopsis(
             canvas = canvas,
-            text = movie.description,
+            text = cleanSynopsis(movie.description, movie.title),
             centerX = centerX,
             top = synopsisTop,
-            maxWidth = width * 0.83f,
-            textSize = width * 0.032f,
+            maxWidth = width * 0.84f,
+            textSize = width * if (isSquare) 0.024f else 0.028f,
             maxLines = 2,
             typeface = typeface
         )
 
-        val firstRowFraction = when (format) {
-            ShareCardFormat.SQUARE -> 0.735f
-            ShareCardFormat.STORY -> 0.69f
-            else -> 0.775f
-        }
-        val firstRowY = max(bounds.top + height * firstRowFraction, synopsisBottom + height * 0.052f)
-        val secondRowY = max(
-            bounds.top + height * when (format) {
-                ShareCardFormat.SQUARE -> 0.845f
-                ShareCardFormat.STORY -> 0.815f
-                else -> 0.860f
-            },
-            firstRowY + height * 0.082f
+        // Two distinct metadata rows. The second row is anchored above the footer; the
+        // first row moves only within the reserved information zone beneath the synopsis.
+        val secondRowCenter = footerTop - height * 0.105f
+        val preferredRowGap = height * 0.12f
+        val minimumRowGap = height * 0.095f
+        val firstRowAfterSynopsis = synopsisBottom + height * 0.065f
+        val firstRowPreferred = max(firstRowAfterSynopsis, secondRowCenter - preferredRowGap)
+        val firstRowCenter = min(firstRowPreferred, secondRowCenter - minimumRowGap)
+
+        val factsWidth = width * 0.88f
+        drawFactRow(
+            canvas,
+            buildPrimaryFacts(movie),
+            centerX,
+            firstRowCenter,
+            factsWidth,
+            typeface,
+            maxItems = 2
+        )
+        drawFactRow(
+            canvas,
+            buildSecondaryFacts(movie),
+            centerX,
+            secondRowCenter,
+            factsWidth,
+            typeface,
+            maxItems = 3
         )
 
-        val primaryFacts = buildPrimaryFacts(movie)
-        val secondaryFacts = buildSecondaryFacts(movie)
-        drawFactRow(canvas, primaryFacts, centerX, firstRowY, width, typeface, maxItems = 2)
-        drawFactRow(canvas, secondaryFacts, centerX, secondRowY, width, typeface, maxItems = 3)
-
-        drawFooter(
-            canvas = canvas,
-            bounds = bounds,
-            logo = logo,
-            typeface = typeface,
-            topFraction = when (format) {
-                ShareCardFormat.SQUARE -> 0.925f
-                ShareCardFormat.STORY -> 0.938f
-                else -> 0.927f
-            }
-        )
+        // Draw last so the brand signature stays crisp and visually independent.
+        drawFooter(canvas, bounds, logo, typeface, top = footerTop)
     }
 
     // MARK: Landscape composition
@@ -420,30 +435,35 @@ object ShareCardRenderer {
             canvas = canvas,
             text = movie.title,
             centerX = centerX,
-            top = bounds.top + height * 0.14f,
+            top = bounds.top + height * 0.12f,
             maxWidth = textWidth,
-            baseSize = width * 0.048f,
-            minSize = width * 0.036f,
+            baseSize = width * 0.044f,
+            minSize = width * 0.034f,
             maxLines = 2,
             typeface = typeface
         )
         val synopsisBottom = drawSynopsis(
             canvas = canvas,
-            text = movie.description,
+            text = cleanSynopsis(movie.description, movie.title),
             centerX = centerX,
-            top = titleBottom + height * 0.045f,
+            top = titleBottom + height * 0.035f,
             maxWidth = textWidth,
-            textSize = width * 0.021f,
-            maxLines = 3,
+            textSize = width * 0.019f,
+            maxLines = 2,
             typeface = typeface
         )
 
-        val firstFactsY = max(bounds.top + height * 0.61f, synopsisBottom + height * 0.055f)
-        val secondFactsY = bounds.top + height * 0.80f
-        drawFactRow(canvas, buildPrimaryFacts(movie), centerX, firstFactsY, textWidth, typeface, maxItems = 2)
-        drawFactRow(canvas, buildSecondaryFacts(movie), centerX, secondFactsY, textWidth, typeface, maxItems = 3)
+        val footerIconSize = min(width * 0.045f, height * 0.065f)
+        val footerTop = bounds.bottom - footerIconSize - height * 0.035f
+        val secondFactsCenter = footerTop - height * 0.135f
+        val firstFactsCenter = max(
+            synopsisBottom + height * 0.055f,
+            secondFactsCenter - height * 0.16f
+        ).coerceAtMost(secondFactsCenter - height * 0.095f)
 
-        drawFooter(canvas, bounds, logo, typeface, topFraction = 0.91f)
+        drawFactRow(canvas, buildPrimaryFacts(movie), centerX, firstFactsCenter, textWidth, typeface, maxItems = 2)
+        drawFactRow(canvas, buildSecondaryFacts(movie), centerX, secondFactsCenter, textWidth, typeface, maxItems = 3)
+        drawFooter(canvas, bounds, logo, typeface, top = footerTop)
     }
 
     // MARK: Poster and type
@@ -543,6 +563,26 @@ object ShareCardRenderer {
         return top + lineHeight * visible.size
     }
 
+    /**
+     * Some catalogue descriptions contain a scraped metadata dump rather than a synopsis
+     * (for example: "Original title: ... · Rating: ... · Genre: ..."). Keep only the
+     * genuine lead-in before those labels, and omit it when that lead-in is just the title.
+     */
+    private fun cleanSynopsis(description: String, title: String): String {
+        val normalized = description.replace(Regex("\\s+"), " ").trim()
+        if (normalized.isBlank()) return ""
+
+        val metadataMarker = Regex(
+            "(?:نام\\s*اصلی|نام\\s*پارسی|امتیاز\\s*فیلم|ژانر|مدت(?:‌|\\s)?زمان|کشور|سال\\s*انتشار|IMDb)\\s*[:：]",
+            RegexOption.IGNORE_CASE
+        )
+        val markerStart = metadataMarker.find(normalized)?.range?.first
+        val candidate = if (markerStart != null) normalized.substring(0, markerStart) else normalized
+        val cleaned = candidate.trim().trim(':', '：', '-', '–', '|', '·', '،', '.', ' ')
+        if (cleaned.isBlank() || cleaned.equals(title.trim(), ignoreCase = true)) return ""
+        return cleaned
+    }
+
     // MARK: Real movie facts
 
     private fun buildPrimaryFacts(movie: Movie): List<Pair<String, String>> = buildList {
@@ -611,10 +651,14 @@ object ShareCardRenderer {
         rowWidth: Float,
         typeface: Typeface
     ) {
-        val labelPaint = textPaint(0xFFD0D3D9.toInt(), rowWidth * 0.029f, Typeface.NORMAL, typeface).apply {
+        // Fact typography scales with each cell rather than the full canvas width.
+        // This keeps labels compact in Square cards and readable in Landscape cards.
+        val labelSize = (maxWidth * 0.075f).coerceIn(12f, 21f)
+        val valueSize = (maxWidth * 0.086f).coerceIn(14f, 23f)
+        val labelPaint = textPaint(0xFFD0D3D9.toInt(), labelSize, Typeface.NORMAL, typeface).apply {
             textAlign = Paint.Align.CENTER
         }
-        val valuePaint = textPaint(WHITE, rowWidth * 0.032f, Typeface.BOLD, typeface).apply {
+        val valuePaint = textPaint(WHITE, valueSize, Typeface.BOLD, typeface).apply {
             textAlign = Paint.Align.CENTER
         }
         val labelBaseline = centerY - rowWidth * 0.006f
@@ -634,26 +678,26 @@ object ShareCardRenderer {
         bounds: RectF,
         logo: Bitmap?,
         typeface: Typeface,
-        topFraction: Float
+        top: Float
     ) {
         val width = bounds.width()
         val height = bounds.height()
-        val iconSize = min(width * 0.062f, height * 0.052f)
-        val left = bounds.left + width * 0.075f
-        val top = bounds.top + height * topFraction
+        val iconSize = min(width * 0.045f, height * 0.065f)
+        val left = bounds.left + width * 0.065f
         val iconBounds = RectF(left, top, left + iconSize, top + iconSize)
 
         if (logo != null && !logo.isRecycled && logo.width > 0 && logo.height > 0) {
             drawBitmapFit(canvas, logo, iconBounds)
         }
 
-        val footerPaint = textPaint(WHITE, width * 0.034f, Typeface.NORMAL, typeface)
-        val baseline = top + iconSize / 2f - (footerPaint.fontMetrics.ascent + footerPaint.fontMetrics.descent) / 2f
+        val footerTextSize = min(width * 0.026f, height * 0.055f).coerceIn(19f, 28f)
+        val footerPaint = textPaint(WHITE, footerTextSize, Typeface.NORMAL, typeface)
+        val baseline = iconBounds.centerY() - (footerPaint.fontMetrics.ascent + footerPaint.fontMetrics.descent) / 2f
         val footerText = "Shared via OWLYMOVIE"
-        val textLeft = iconBounds.right + width * 0.022f
-        val availableWidth = bounds.right - width * 0.065f - textLeft
-        val fittedFooter = ellipsize(footerText, footerPaint, availableWidth)
-        canvas.drawText(fittedFooter, textLeft, baseline, footerPaint)
+        val textLeft = iconBounds.right + width * 0.018f
+        val rightPadding = width * 0.065f
+        val availableWidth = (bounds.right - rightPadding - textLeft).coerceAtLeast(1f)
+        canvas.drawText(ellipsize(footerText, footerPaint, availableWidth), textLeft, baseline, footerPaint)
     }
 
     // MARK: Bitmap and text helpers

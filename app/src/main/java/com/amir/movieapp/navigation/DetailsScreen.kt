@@ -778,7 +778,7 @@ private fun DetailHero(
                 icon = { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White) },
                 onClick = onBack
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 HeroIconButton(
                     icon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = "Add to collection", tint = Color.White) },
                     onClick = onCollections

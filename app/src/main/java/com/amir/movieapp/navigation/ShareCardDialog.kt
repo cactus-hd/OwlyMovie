@@ -144,7 +144,7 @@ fun ShareCardDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Share this title", color = OwlyInk, fontWeight = FontWeight.Bold)
-                        Text("A cinematic card, composed by OWLYMOVIE", color = OwlyMuted)
+                        Text("A card, composed by OWLYMOVIE", color = OwlyMuted)
                     }
                     Surface(
                         modifier = Modifier.size(38.dp).clip(CircleShape).clickable(onClick = onDismiss),
@@ -199,12 +199,7 @@ fun ShareCardDialog(
                     }
                 }
 
-                Text(
-                    "Card colours are sampled from the cover artwork automatically.",
-                    color = OwlyMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
@@ -263,63 +258,8 @@ fun ShareCardDialog(
                         Text(if (isSharing) "Preparing" else "Share card", color = Color.White)
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        val appId = facebookAppId
-                        if (!isInstagramConfigured) {
-                            android.widget.Toast.makeText(
-                                context,
-                                "Instagram Story sharing is not activated for OWLYMOVIE yet. You can still save the Story card or use Share card.",
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                            return@OutlinedButton
-                        }
-                        isSharing = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    // Instagram Stories require a true 9:16 export even when
-                                    // the dialog preview is currently showing the reference portrait.
-                                    val storyBitmap = ShareCardRenderer.render(context, movie, ShareCardFormat.STORY)
-                                    try {
-                                        createShareUri(context, storyBitmap, movie.title)
-                                    } finally {
-                                        if (!storyBitmap.isRecycled) storyBitmap.recycle()
-                                    }
-                                }
-                            }
-                            isSharing = false
-                            result.onSuccess { uri ->
-                                runCatching { launchInstagramStory(context, uri, appId) }
-                                    .onFailure {
-                                        android.widget.Toast.makeText(context, it.localizedMessage ?: "Instagram Story couldn't be opened.", android.widget.Toast.LENGTH_LONG).show()
-                                    }
-                            }.onFailure {
-                                android.widget.Toast.makeText(context, "Couldn't prepare the Story image: ${it.localizedMessage ?: "Unknown error"}", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    },
-                    enabled = preview != null && !isRendering && !isSaving && !isSharing,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add to Instagram Story")
-                }
-                if (!isInstagramConfigured) {
-                    Text(
-                        "Instagram Story mode needs OWLYMOVIE to be registered with Meta first. The 9:16 card can still be saved or shared from the Android menu.",
-                        color = OwlyMuted,
-                        textAlign = TextAlign.Center
-                    )
-                } else {
-                    Text(
-                        "Portrait follows the OWLYMOVIE reference. Story is 9:16; Square and Landscape suit chats and feeds.",
-                        color = OwlyMuted,
-                        textAlign = TextAlign.Center
-                    )
-                }
+
+
             }
         }
     }
